@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Phone, Check, X, Users, Calendar, Clock, Upload, QrCode, AlertCircle, Eye, LogIn as CheckInIcon, MessageCircle, Printer, CheckCircle2, Copy } from 'lucide-react';
+import { Plus, Phone, Check, X, Users, Calendar, Clock, Upload, QrCode, AlertCircle, Eye, LogIn as CheckInIcon, MessageCircle, Printer, CheckCircle2, Copy, Utensils } from 'lucide-react';
 import QRUploadTrigger from './QRUploadTrigger';
 import GuestDetailModal from './GuestDetailModal';
 import SantReferenceInput from './SantReferenceInput';
@@ -62,8 +62,11 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
     } catch { /* clipboard fallback ignored */ }
   };
   const [pending, setPending] = useState([]);
+  const [addonBills, setAddonBills] = useState([]);
   const [showNewForm, setShowNewForm] = useState(false);
+  const [showAddonBill, setShowAddonBill] = useState(false);
   const [recentBooking, setRecentBooking] = useState(null);
+  const [recentAddonBill, setRecentAddonBill] = useState(null);
   const [decidingBooking, setDecidingBooking] = useState(null);
   const [viewingBookingId, setViewingBookingId] = useState(null);
 
@@ -73,7 +76,15 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
     setPending(await fetchArray(`${apiBaseUrl}/bookings/pending?channel=walkin`, { headers: authHeaders }));
   }, [apiBaseUrl, token]);
 
-  useEffect(() => { loadPending(); /* eslint-disable-next-line */ }, [loadPending]);
+  const loadAddonBills = useCallback(async () => {
+    setAddonBills(await fetchArray(`${apiBaseUrl}/inventory/addon-bills`, { headers: authHeaders }));
+  }, [apiBaseUrl, token]);
+
+  useEffect(() => {
+    loadPending();
+    loadAddonBills();
+    /* eslint-disable-next-line */
+  }, [loadPending, loadAddonBills]);
 
   useEffect(() => {
     if (!socket) return;
@@ -128,6 +139,12 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
           >
             {copiedTpl ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
             {copiedTpl ? 'Template Copied!' : 'Copy WhatsApp Template'}
+          </button>
+          <button
+            onClick={() => setShowAddonBill(true)}
+            className="flex items-center gap-1.5 border border-[#B8792F] text-[#B8792F] px-3.5 py-2 text-sm hover:bg-[#B8792F]/10"
+          >
+            <Utensils className="w-4 h-4" /> Extra / Food Bill
           </button>
           <button
             onClick={() => setShowNewForm(true)}
@@ -206,6 +223,25 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
         </div>
       )}
 
+      {recentAddonBill && (
+        <div className="border border-[#B8792F]/35 bg-[#B8792F]/5 p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-[#4A6D5C] mt-0.5 shrink-0" />
+            <div>
+              <p className="text-sm font-medium text-[#2B1610]">
+                {recentAddonBill.guest_name} — Extra / Food Bill Saved (₹{Number(recentAddonBill.total_amount || 0).toLocaleString('en-IN')})
+              </p>
+              <p className="text-xs text-[#2B1610]/60">
+                Bill ID: <span className="font-mono font-semibold">{recentAddonBill.bill_code}</span> · {recentAddonBill.payment_method?.toUpperCase()}
+              </p>
+            </div>
+          </div>
+          <button onClick={() => setRecentAddonBill(null)} className="text-[#2B1610]/40 hover:text-[#2B1610] p-1 self-start sm:self-center">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {showNewForm && (
         <NewWalkInModal
           roomTypes={roomTypes}
@@ -234,6 +270,61 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
           apiBaseUrl={apiBaseUrl}
           token={token}
           onClose={() => setViewingBookingId(null)}
+        />
+      )}
+
+      {addonBills.length > 0 && (
+        <div className="mt-8 border-t border-[#2B1610]/10 pt-6">
+          <h4 className="font-serif text-base text-[#2B1610] mb-3 flex items-center gap-2">
+            <Utensils className="w-4 h-4 text-[#B8792F]" /> Recent Extra / Food Bills (Outside Guests)
+          </h4>
+          <div className="space-y-2">
+            {addonBills.slice(0, 10).map((bill) => {
+              const items = Array.isArray(bill.items) ? bill.items : [];
+              const summary = items.map((it) => `${it.name} × ${it.qty}`).join(', ');
+              const rawPhone = (bill.mobile || '').replace(/\D/g, '');
+              const phone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+              const waText = `BAPS Jaipur Utara\nBill: ${bill.bill_code}\nGuest: ${bill.guest_name}\nItems: ${summary}\nTotal: ₹${Number(bill.total_amount || 0).toLocaleString('en-IN')} (${(bill.payment_method || '').toUpperCase()})\nJay Swaminarayan`;
+              return (
+                <div key={bill.id} className="border border-[#2B1610]/10 bg-white/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono text-[10px] bg-[#2B1610]/5 text-[#2B1610]/70 px-1.5 py-0.5">{bill.bill_code}</span>
+                      <span className="font-serif text-sm text-[#2B1610]">{bill.guest_name}</span>
+                      <span className="text-[10px] uppercase bg-[#4A6D5C]/15 text-[#4A6D5C] px-1.5 py-0.5">{bill.payment_method}</span>
+                    </div>
+                    <p className="text-xs text-[#2B1610]/60 mt-0.5">{summary}{bill.note ? ` · ${bill.note}` : ''}</p>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="font-serif text-base text-[#2B1610]">₹{Number(bill.total_amount || 0).toLocaleString('en-IN')}</span>
+                    {phone && (
+                      <a
+                        href={`https://wa.me/${phone}?text=${encodeURIComponent(waText)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-1 border border-[#4A6D5C]/40 text-[#4A6D5C] px-2.5 py-1 text-xs hover:bg-[#4A6D5C]/10"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {showAddonBill && (
+        <ExtraAddonBillModal
+          apiBaseUrl={apiBaseUrl}
+          token={token}
+          onCancel={() => setShowAddonBill(false)}
+          onCreated={(created) => {
+            setShowAddonBill(false);
+            setRecentAddonBill(created);
+            loadAddonBills();
+          }}
         />
       )}
     </div>
@@ -1248,6 +1339,178 @@ export function DecisionModal({ booking, roomTypes, apiBaseUrl, token, onCancel,
         <button onClick={onCancel} className="w-full text-sm text-[#2B1610]/40 hover:text-[#2B1610]/70 mt-3">
           Cancel
         </button>
+      </div>
+    </div>
+  );
+}
+
+function ExtraAddonBillModal({ apiBaseUrl, token, onCancel, onCreated }) {
+  const [guestName, setGuestName] = useState('');
+  const [mobile, setMobile] = useState('');
+  const [note, setNote] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [addons, setAddons] = useState([]);
+  const [qtys, setQtys] = useState({});
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    fetchArray(`${apiBaseUrl}/inventory/addons`).then((list) => {
+      setAddons(list.filter((a) => a.is_active !== false));
+    });
+  }, [apiBaseUrl]);
+
+  const selectedItems = addons
+    .map((a) => ({ id: a.id, name: a.name, price: Number(a.price) || 0, qty: qtys[a.id] || 0 }))
+    .filter((it) => it.qty > 0);
+  const rawTotal = selectedItems.reduce((s, it) => s + it.price * it.qty, 0);
+  const total = paymentMethod === 'foc' ? 0 : Math.round(rawTotal);
+
+  const submit = async () => {
+    setError('');
+    if (!selectedItems.length) {
+      setError('Select at least one food / extra item.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch(`${apiBaseUrl}/inventory/addon-bills`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestName: guestName.trim() || 'Outside Guest',
+          mobile: mobile.trim(),
+          paymentMethod,
+          note: note.trim(),
+          items: selectedItems,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(body.message || body.error || 'Could not save bill.');
+        return;
+      }
+      onCreated?.(body);
+    } catch {
+      setError('Network error — please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-[#2B1610]/60 flex items-center justify-center p-4 z-50">
+      <div className="bg-[#F8F4EC] max-w-md w-full p-6 relative max-h-[90vh] overflow-y-auto">
+        <button onClick={onCancel} className="absolute top-4 right-4 text-[#2B1610]/40 hover:text-[#2B1610]">
+          <X className="w-5 h-5" />
+        </button>
+        <h3 className="font-serif text-xl text-[#2B1610] mb-1">Extra / Food Bill</h3>
+        <p className="text-xs text-[#2B1610]/50 mb-4">For outside guests (food / extras without room stay)</p>
+
+        {error && (
+          <div className="mb-3 border border-[#8C3B3B]/30 bg-[#8C3B3B]/10 px-3 py-2 text-xs text-[#8C3B3B]">
+            {error}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4">
+          <input
+            placeholder="Guest name (default: Outside Guest)"
+            value={guestName}
+            onChange={(e) => setGuestName(e.target.value)}
+            className="border border-[#2B1610]/20 bg-white px-3 py-2 text-sm"
+          />
+          <input
+            placeholder="Mobile (optional, for WhatsApp)"
+            value={mobile}
+            onChange={(e) => setMobile(e.target.value)}
+            className="border border-[#2B1610]/20 bg-white px-3 py-2 text-sm"
+          />
+        </div>
+
+        <p className="text-xs uppercase tracking-wide text-[#2B1610]/50 mb-2">Select Items</p>
+        <div className="space-y-2 mb-4">
+          {addons.length === 0 && (
+            <p className="text-xs text-[#2B1610]/40">No active add-on items configured in Admin → Add-ons &amp; extras.</p>
+          )}
+          {addons.map((a) => {
+            const q = qtys[a.id] || 0;
+            return (
+              <div key={a.id} className="flex items-center justify-between border border-[#2B1610]/15 bg-white px-3 py-2">
+                <div>
+                  <p className="text-sm text-[#2B1610]">{a.name}</p>
+                  <p className="text-xs text-[#2B1610]/50">₹{Number(a.price).toLocaleString('en-IN')} each</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQtys((p) => ({ ...p, [a.id]: Math.max(0, (p[a.id] || 0) - 1) }))}
+                    className="w-7 h-7 border border-[#2B1610]/20 text-sm hover:bg-[#2B1610]/5"
+                  >
+                    −
+                  </button>
+                  <span className="w-6 text-center text-sm font-medium">{q}</span>
+                  <button
+                    type="button"
+                    onClick={() => setQtys((p) => ({ ...p, [a.id]: (p[a.id] || 0) + 1 }))}
+                    className="w-7 h-7 border border-[#2B1610]/20 text-sm hover:bg-[#2B1610]/5"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mb-4">
+          <p className="text-xs uppercase tracking-wide text-[#2B1610]/50 mb-1.5">Payment Method</p>
+          <div className="grid grid-cols-4 gap-2">
+            {[['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['foc', 'FOC']].map(([val, label]) => (
+              <button
+                type="button"
+                key={val}
+                onClick={() => setPaymentMethod(val)}
+                className={`py-1.5 text-xs border ${
+                  paymentMethod === val ? 'border-[#2B1610] bg-[#2B1610] text-[#F8F4EC]' : 'border-[#2B1610]/20 bg-white text-[#2B1610]/70'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <input
+          placeholder="Note (optional)"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          className="w-full border border-[#2B1610]/20 bg-white px-3 py-2 text-sm mb-4"
+        />
+
+        <div className="flex items-center justify-between border-t border-[#2B1610]/10 pt-3 mb-4">
+          <span className="text-sm text-[#2B1610]/60">Total Bill</span>
+          <span className="font-serif text-xl text-[#2B1610]">₹{total.toLocaleString('en-IN')}</span>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={submitting}
+            className="flex-1 border border-[#2B1610]/20 text-[#2B1610]/70 py-2.5 text-sm"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={submit}
+            disabled={submitting || !selectedItems.length}
+            className="flex-1 bg-[#2B1610] text-[#F8F4EC] py-2.5 text-sm hover:bg-[#3d2118] disabled:opacity-50"
+          >
+            {submitting ? 'Saving…' : 'Create & Collect Bill'}
+          </button>
+        </div>
       </div>
     </div>
   );
