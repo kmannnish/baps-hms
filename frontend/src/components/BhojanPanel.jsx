@@ -200,6 +200,7 @@ export default function BhojanPanel({ apiBaseUrl, token, socket }) {
           const m = data.meals?.[key] || EMPTY_MEAL;
           const isCurrent = key === current;
           const time = fmtTime(data.timings?.[key]);
+          const endTime = fmtTime(data.timings?.[`${key}_end`]);
           return (
             <div
               key={key}
@@ -213,7 +214,7 @@ export default function BhojanPanel({ apiBaseUrl, token, socket }) {
                     <span className="text-[9px] uppercase tracking-wide bg-[#B8792F] text-[#F8F4EC] px-1.5 py-0.5">Now</span>
                   )}
                 </div>
-                {time && <span className="text-xs text-[#2B1610]/40">{time}</span>}
+                {time && <span className="text-xs text-[#2B1610]/40">{time}{endTime ? ` – ${endTime}` : ''}</span>}
               </div>
               <p className="font-serif text-3xl text-[#2B1610] leading-none mb-2">{m.total}</p>
               <div className="flex items-center gap-3 text-xs text-[#2B1610]/60">

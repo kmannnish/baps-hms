@@ -165,7 +165,7 @@ function approvalButtons(bookingId) {
     inline_keyboard: [
       [
         { text: '✅ Standard', callback_data: `approve:${bookingId}:paid` },
-        { text: '🏷️ Discounted', callback_data: `approve:${bookingId}:discounted` },
+        { text: '🏷️ Discounted', callback_data: `approve:${bookingId}:discount` },
       ],
       [
         { text: '🙏 FOC', callback_data: `approve:${bookingId}:foc` },
@@ -446,124 +446,142 @@ async function handleCallbackQuery(cq, io) {
   const messageId = cq.message?.message_id;
   const data = cq.data || '';
 
-  const { swamiIds } = await getAuthorizedChatIds();
-  if (!swamiIds.includes(chatId)) {
-    await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: 'Unauthorized', show_alert: true });
-    return;
-  }
-
-  const [action, idOrDraft, tier] = data.split(':');
-
-  if (action === 'approve' || action === 'reject') {
-    const nextStatus = action === 'approve' ? 'approved' : 'rejected';
-    const { rows } = await pool.query(
-      `SELECT b.*, rt.base_price FROM bookings b LEFT JOIN room_types rt ON rt.id = b.room_type_id WHERE b.id = $1`,
-      [idOrDraft]
-    );
-    const b = rows[0];
-    if (!b) {
-      await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: 'Booking not found' });
+  try {
+    const { swamiIds } = await getAuthorizedChatIds();
+    if (!swamiIds.includes(chatId)) {
+      await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: 'Unauthorized', show_alert: true });
       return;
     }
 
-    let finalAmount = b.final_amount;
-    if (action === 'approve') {
-      const nights = Math.max(1, Math.round((new Date(b.checkout_date) - new Date(b.checkin_date)) / 86400000));
-      const base = Number(b.base_price || 0) * Number(b.num_rooms || 1) * nights;
-      finalAmount = tier === 'foc' ? 0 : tier === 'discounted' ? Math.round(base * 0.5) : base;
-    }
+    const [action, idOrDraft, rawTier] = data.split(':');
+    const tier = rawTier === 'discounted' ? 'discount' : rawTier;
 
-    await pool.query(
-      `UPDATE bookings
-       SET status = $1,
-           billing_tier = COALESCE($2, billing_tier),
-           final_amount = COALESCE($3, final_amount),
-           approved_at = CASE WHEN $1 = 'approved' THEN now() ELSE approved_at END,
-           updated_at = now()
-       WHERE id = $4`,
-      [nextStatus, action === 'approve' ? (tier || 'paid') : null, action === 'approve' ? finalAmount : null, b.id]
-    );
+    if (action === 'approve' || action === 'reject') {
+      const nextStatus = action === 'approve' ? 'approved' : 'rejected';
+      const { rows } = await pool.query(
+        `SELECT b.*, rt.base_price FROM bookings b LEFT JOIN room_types rt ON rt.id = b.room_type_id WHERE b.id = $1`,
+        [idOrDraft]
+      );
+      const b = rows[0];
+      if (!b) {
+        await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: 'Booking not found' });
+        return;
+      }
 
-    if (io) {
-      io.emit(action === 'approve' ? 'booking:approved' : 'booking:rejected', { id: b.id, status: nextStatus });
-    }
+      let finalAmount = b.final_amount;
+      if (action === 'approve') {
+        const nights = Math.max(1, Math.round((new Date(b.checkout_date) - new Date(b.checkin_date)) / 86400000));
+        const base = Number(b.base_price || 0) * Number(b.num_rooms || 1) * nights;
+        finalAmount = tier === 'foc' ? 0 : tier === 'discount' ? Math.round(base * 0.5) : base;
+      }
 
-    const badge = action === 'approve'
-      ? `\n\n✅ <b>APPROVED (${(tier || 'paid').toUpperCase()}) via Telegram</b>`
-      : `\n\n❌ <b>REJECTED via Telegram</b>`;
+      await pool.query(
+        `UPDATE bookings
+         SET status = $1,
+             billing_tier = COALESCE($2, billing_tier),
+             final_amount = COALESCE($3, final_amount),
+             approved_at = CASE WHEN $1 = 'approved' THEN now() ELSE approved_at END,
+             updated_at = now()
+         WHERE id = $4`,
+        [nextStatus, action === 'approve' ? (tier || 'paid') : null, action === 'approve' ? finalAmount : null, b.id]
+      );
 
-    await tgCall('editMessageText', {
-      chat_id: chatId,
-      message_id: messageId,
-      text: `${cq.message.text || ''}${badge}`,
-      parse_mode: 'HTML',
-    });
-    await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: action === 'approve' ? 'Booking Approved!' : 'Booking Rejected' });
-    return;
-  }
+      // Answer callback immediately so Telegram stops the button loading spinner right away
+      await tgCall('answerCallbackQuery', {
+        callback_query_id: cq.id,
+        text: action === 'approve' ? 'Booking Approved!' : 'Booking Rejected',
+      });
 
-  if (action === 'wa_cancel') {
-    pendingWaDrafts.delete(idOrDraft);
-    await tgCall('editMessageText', {
-      chat_id: chatId,
-      message_id: messageId,
-      text: '❌ WhatsApp booking draft cancelled.',
-    });
-    await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: 'Cancelled' });
-    return;
-  }
+      if (io) {
+        io.emit(action === 'approve' ? 'booking:approved' : 'booking:rejected', { id: b.id, status: nextStatus });
+      }
 
-  if (action === 'wa_book') {
-    const draft = pendingWaDrafts.get(idOrDraft);
-    if (!draft) {
-      await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: 'Draft expired — please forward again.', show_alert: true });
+      const badge = action === 'approve'
+        ? `\n\n✅ <b>APPROVED (${escHtml((tier || 'paid').toUpperCase())}) via Telegram</b>`
+        : `\n\n❌ <b>REJECTED via Telegram</b>`;
+
+      await tgCall('editMessageText', {
+        chat_id: chatId,
+        message_id: messageId,
+        text: `${escHtml(cq.message?.text || '')}${badge}`,
+        parse_mode: 'HTML',
+      });
       return;
     }
-    const { parsed, roomType } = draft;
-    const isPending = tier === 'pending';
-    const status = isPending ? 'pending' : 'approved';
-    const billingTier = isPending ? null : (tier || 'paid');
-    const nights = Math.max(1, Math.round((new Date(parsed.checkoutDate) - new Date(parsed.checkinDate)) / 86400000));
-    const finalAmount = isPending ? null : (billingTier === 'foc' ? 0 : Number(roomType?.base_price || 0) * nights);
-    const bookingCode = await makeBookingCode(pool);
 
-    const { rows } = await pool.query(
-      `INSERT INTO bookings
-        (booking_code, channel, num_rooms, guest_name, mobile, guest_city, pax_men, pax_women, pax_children,
-         checkin_date, checkout_date, sant_reference_name, room_type_id, status, billing_tier, final_amount,
-         preferred_arrival_time, preferred_departure_time, approved_at)
-       VALUES ($1,'online',1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-         CASE WHEN $12 = 'approved' THEN now() ELSE NULL END)
-       RETURNING *`,
-      [
-        bookingCode,
-        parsed.guestName,
-        parsed.mobile || '0000000000',
-        parsed.guestCity || null,
-        parsed.paxMen || 0,
-        parsed.paxWomen || 0,
-        parsed.paxChildren || 0,
-        parsed.checkinDate,
-        parsed.checkoutDate,
-        parsed.santReferenceName || 'Swami Ji Telegram',
-        roomType?.id,
-        status,
-        billingTier,
-        finalAmount,
-        parsed.preferredArrivalTime || null,
-        parsed.preferredDepartureTime || null,
-      ]
-    );
-    pendingWaDrafts.delete(idOrDraft);
-    if (io) io.emit('booking:new', rows[0]);
+    if (action === 'wa_cancel') {
+      pendingWaDrafts.delete(idOrDraft);
+      await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: 'Cancelled' });
+      await tgCall('editMessageText', {
+        chat_id: chatId,
+        message_id: messageId,
+        text: '❌ WhatsApp booking draft cancelled.',
+      });
+      return;
+    }
 
-    await tgCall('editMessageText', {
-      chat_id: chatId,
-      message_id: messageId,
-      text: `✅ <b>Booking Created (${escHtml(bookingCode)})</b>\n👤 ${escHtml(parsed.guestName)}\n📅 ${fmtDateIn(parsed.checkinDate)} → ${fmtDateIn(parsed.checkoutDate)}\nStatus: <b>${status.toUpperCase()}${billingTier ? ` (${billingTier.toUpperCase()})` : ''}</b>`,
-      parse_mode: 'HTML',
+    if (action === 'wa_book') {
+      const draft = pendingWaDrafts.get(idOrDraft);
+      if (!draft) {
+        await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: 'Draft expired — please forward again.', show_alert: true });
+        return;
+      }
+      const { parsed, roomType } = draft;
+      const isPending = tier === 'pending';
+      const status = isPending ? 'pending' : 'approved';
+      const billingTier = isPending ? null : (tier || 'paid');
+      const nights = Math.max(1, Math.round((new Date(parsed.checkoutDate) - new Date(parsed.checkinDate)) / 86400000));
+      const finalAmount = isPending ? null : (billingTier === 'foc' ? 0 : Number(roomType?.base_price || 0) * nights);
+      const bookingCode = await makeBookingCode(pool);
+
+      const { rows } = await pool.query(
+        `INSERT INTO bookings
+          (booking_code, channel, num_rooms, guest_name, mobile, guest_city, pax_men, pax_women, pax_children,
+           checkin_date, checkout_date, sant_reference_name, room_type_id, status, billing_tier, final_amount,
+           preferred_arrival_time, preferred_departure_time, approved_at)
+         VALUES ($1,'online',1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
+           CASE WHEN $12 = 'approved' THEN now() ELSE NULL END)
+         RETURNING *`,
+        [
+          bookingCode,
+          parsed.guestName,
+          parsed.mobile || '0000000000',
+          parsed.guestCity || null,
+          parsed.paxMen || 0,
+          parsed.paxWomen || 0,
+          parsed.paxChildren || 0,
+          parsed.checkinDate,
+          parsed.checkoutDate,
+          parsed.santReferenceName || 'Swami Ji Telegram',
+          roomType?.id,
+          status,
+          billingTier,
+          finalAmount,
+          parsed.preferredArrivalTime || null,
+          parsed.preferredDepartureTime || null,
+        ]
+      );
+      pendingWaDrafts.delete(idOrDraft);
+      await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: `Created ${bookingCode}` });
+      if (io) io.emit('booking:new', rows[0]);
+
+      await tgCall('editMessageText', {
+        chat_id: chatId,
+        message_id: messageId,
+        text: `✅ <b>Booking Created (${escHtml(bookingCode)})</b>\n👤 ${escHtml(parsed.guestName)}\n📅 ${fmtDateIn(parsed.checkinDate)} → ${fmtDateIn(parsed.checkoutDate)}\nStatus: <b>${status.toUpperCase()}${billingTier ? ` (${billingTier.toUpperCase()})` : ''}</b>`,
+        parse_mode: 'HTML',
+      });
+      return;
+    }
+
+    await tgCall('answerCallbackQuery', { callback_query_id: cq.id });
+  } catch (err) {
+    console.error('Telegram callback error:', err);
+    await tgCall('answerCallbackQuery', {
+      callback_query_id: cq.id,
+      text: `Error: ${err.message || 'Action failed'}`.slice(0, 180),
+      show_alert: true,
     });
-    await tgCall('answerCallbackQuery', { callback_query_id: cq.id, text: `Created ${bookingCode}` });
   }
 }
 

@@ -116,8 +116,11 @@ const EDITABLE_KEYS = new Set([
   // fallback (bhojan_report_last_sent is server-only, set by the scheduler, so
   // it is intentionally NOT editable here).
   'bhojan_breakfast_time',
+  'bhojan_breakfast_end',
   'bhojan_lunch_time',
+  'bhojan_lunch_end',
   'bhojan_dinner_time',
+  'bhojan_dinner_end',
   'bhojan_report_enabled',
   'bhojan_report_time',
   'bhojanshala_email',

@@ -24,8 +24,11 @@ function mealTimings(settings = {}) {
   const pick = (k, d) => (typeof settings[k] === 'string' && settings[k].trim() ? settings[k].trim() : d);
   return {
     breakfast: pick('bhojan_breakfast_time', '07:30'),
+    breakfast_end: pick('bhojan_breakfast_end', '09:30'),
     lunch: pick('bhojan_lunch_time', '11:30'),
+    lunch_end: pick('bhojan_lunch_end', '14:00'),
     dinner: pick('bhojan_dinner_time', '19:30'),
+    dinner_end: pick('bhojan_dinner_end', '21:30'),
   };
 }
 

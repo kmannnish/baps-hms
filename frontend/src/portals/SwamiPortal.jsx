@@ -5,6 +5,7 @@ import SwamiDashboard from '../components/SwamiDashboard';
 import HistoryReports from '../components/HistoryReports';
 import EditBookingModal from '../components/EditBookingModal';
 import { fetchArray, fetchObject } from '../lib/api';
+import { fmtDate } from '../lib/datetime';
 
 export default function SwamiPortal() {
   const { user, logout, apiBaseUrl, token, socket } = useAuth();
@@ -78,11 +79,18 @@ export default function SwamiPortal() {
 
   const buildWhatsAppLink = (booking, billingTier) => {
     const statusKey = billingTier ? 'approved' : 'modified';
-    const template = templates[statusKey] ?? '{{name}}, your booking status is now {{status}}.';
+    const fallbackApproved =
+      `BAPS JAIPUR UTARA\nUtara confirmed for:\nName: {{name}}\nUtara ID: {{Booking ID}}\nEntry: Gate-2\nStay: {{Arrival Date}} to {{Departure Date}}\nDept. Time: 9:00 AM\nJay Swaminarayan`;
+    const template = templates[statusKey] || (statusKey === 'approved' ? fallbackApproved : '{{name}}, your booking status is now {{status}}.');
+    const checkin = booking.checkinDate || booking.checkin_date;
+    const checkout = booking.checkoutDate || booking.checkout_date;
     const message = template
-      .replace('{{name}}', booking.guestName)
-      .replace('{{status}}', statusKey)
-      .replace('{{room}}', booking.roomTypeName || 'your room');
+      .replace(/\{\{name\}\}/gi, booking.guestName || booking.guest_name || '')
+      .replace(/\{\{status\}\}/gi, statusKey)
+      .replace(/\{\{room\}\}/gi, booking.roomTypeName || booking.room_type_name || 'your room')
+      .replace(/\{\{Booking\s*ID\}\}/gi, booking.bookingCode || booking.booking_code || '')
+      .replace(/\{\{Arrival\s*Date\}\}/gi, checkin ? fmtDate(checkin) : '')
+      .replace(/\{\{Departure\s*Date\}\}/gi, checkout ? fmtDate(checkout) : '');
     const rawPhone = (booking.mobile || '').replace(/\D/g, '');
     const phone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;

@@ -389,20 +389,20 @@ export default function ReceptionPortal() {
     }
   };
 
+  const DEFAULT_APPROVED_TPL =
+    `BAPS JAIPUR UTARA\nUtara confirmed for:\nName: {{name}}\nUtara ID: {{Booking ID}}\nEntry: Gate-2\nStay: {{Arrival Date}} to {{Departure Date}}\nDept. Time: 9:00 AM\nJay Swaminarayan`;
+
   // Build a wa.me confirmation link for an approved guest, using the admin's
   // "approved" WhatsApp template (same template Swami Ji's panel uses).
   const buildConfirmationLink = (b) => {
-    const tpl = waTemplates.approved
-      ?? 'Jai Swaminarayan {{name}}, your booking for {{room}} is CONFIRMED. Status: {{status}}.';
-    const baseMsg = tpl
-      .replace('{{name}}', b.guest_name || '')
-      .replace('{{status}}', b.status || 'approved')
-      .replace('{{room}}', b.room_type_name || 'your room');
-    const extras = [
-      b.booking_code ? `Booking ID: ${b.booking_code}` : null,
-      b.checkin_date && b.checkout_date ? `Dates: ${fmtDate(b.checkin_date)} to ${fmtDate(b.checkout_date)}` : null,
-    ].filter(Boolean).join('\n');
-    const msg = extras ? `${baseMsg}\n${extras}` : baseMsg;
+    const tpl = waTemplates.approved || DEFAULT_APPROVED_TPL;
+    const msg = tpl
+      .replace(/\{\{name\}\}/gi, b.guest_name || '')
+      .replace(/\{\{status\}\}/gi, b.status || 'approved')
+      .replace(/\{\{room\}\}/gi, b.room_type_name || 'your room')
+      .replace(/\{\{Booking\s*ID\}\}/gi, b.booking_code || '')
+      .replace(/\{\{Arrival\s*Date\}\}/gi, b.checkin_date ? fmtDate(b.checkin_date) : '')
+      .replace(/\{\{Departure\s*Date\}\}/gi, b.checkout_date ? fmtDate(b.checkout_date) : '');
     const rawPhone = (b.mobile || '').replace(/\D/g, '');
     const phone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
     return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;

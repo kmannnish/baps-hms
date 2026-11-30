@@ -66,7 +66,9 @@ export default function ContentSettings({ apiBaseUrl, token }) {
   // and the daily head-count report goes to this email / falls back to WhatsApp
   // on this mobile. SMTP creds still live in .env, same as the daily report.
   const [bhojan, setBhojan] = useState({
-    breakfast_time: '07:30', lunch_time: '11:30', dinner_time: '19:30',
+    breakfast_time: '07:30', breakfast_end: '09:30',
+    lunch_time: '11:30', lunch_end: '14:00',
+    dinner_time: '19:30', dinner_end: '21:30',
     email: '', mobile: '', report_enabled: false, report_time: '06:30',
   });
 
@@ -140,8 +142,11 @@ export default function ContentSettings({ apiBaseUrl, token }) {
       });
       setBhojan({
         breakfast_time: s.bhojan_breakfast_time ?? '07:30',
+        breakfast_end: s.bhojan_breakfast_end ?? '09:30',
         lunch_time: s.bhojan_lunch_time ?? '11:30',
+        lunch_end: s.bhojan_lunch_end ?? '14:00',
         dinner_time: s.bhojan_dinner_time ?? '19:30',
+        dinner_end: s.bhojan_dinner_end ?? '21:30',
         email: s.bhojanshala_email ?? '',
         mobile: s.bhojanshala_mobile ?? '',
         report_enabled: s.bhojan_report_enabled === true,
@@ -195,8 +200,11 @@ export default function ContentSettings({ apiBaseUrl, token }) {
           daily_report_time: dailyReport.time,
           daily_report_recipient: dailyReport.recipient,
           bhojan_breakfast_time: bhojan.breakfast_time,
+          bhojan_breakfast_end: bhojan.breakfast_end,
           bhojan_lunch_time: bhojan.lunch_time,
+          bhojan_lunch_end: bhojan.lunch_end,
           bhojan_dinner_time: bhojan.dinner_time,
+          bhojan_dinner_end: bhojan.dinner_end,
           bhojanshala_email: bhojan.email,
           bhojanshala_mobile: bhojan.mobile,
           bhojan_report_enabled: bhojan.report_enabled,
@@ -468,9 +476,12 @@ export default function ContentSettings({ apiBaseUrl, token }) {
           <MessageCircleMore className="w-4 h-4 text-[#B8792F]" /> WhatsApp message templates
         </h3>
         <p className="text-xs text-[#2B1610]/50 mb-3">
-          Use <code className="bg-[#2B1610]/5 px-1">{'{{name}}'}</code>,{' '}
-          <code className="bg-[#2B1610]/5 px-1">{'{{status}}'}</code>, and{' '}
-          <code className="bg-[#2B1610]/5 px-1">{'{{room}}'}</code> — they'll be filled in automatically.
+          Supported tags: <code className="bg-[#2B1610]/5 px-1">{'{{name}}'}</code>,{' '}
+          <code className="bg-[#2B1610]/5 px-1">{'{{Booking ID}}'}</code>,{' '}
+          <code className="bg-[#2B1610]/5 px-1">{'{{Arrival Date}}'}</code>,{' '}
+          <code className="bg-[#2B1610]/5 px-1">{'{{Departure Date}}'}</code>,{' '}
+          <code className="bg-[#2B1610]/5 px-1">{'{{room}}'}</code>, and{' '}
+          <code className="bg-[#2B1610]/5 px-1">{'{{status}}'}</code> — filled in automatically.
         </p>
         <div className="space-y-4">
           {['approved', 'rejected', 'modified'].map((key) => (
@@ -479,7 +490,7 @@ export default function ContentSettings({ apiBaseUrl, token }) {
               <textarea
                 value={templates[key] ?? ''}
                 onChange={(e) => setTemplates({ ...templates, [key]: e.target.value })}
-                className="w-full border border-[#2B1610]/20 bg-white px-3 py-2 text-sm h-16 resize-none"
+                className={`w-full border border-[#2B1610]/20 bg-white px-3 py-2 text-sm ${key === 'approved' ? 'h-32' : 'h-16 resize-none'}`}
               />
             </div>
           ))}
@@ -567,34 +578,36 @@ export default function ContentSettings({ apiBaseUrl, token }) {
           time, then Dinner). The daily count is emailed to the Bhojanshala; if email isn't set
           up it falls back to a WhatsApp link to the mobile number below.
         </p>
-        <div className="grid grid-cols-3 gap-3 mb-3">
-          <div>
-            <label className="text-xs uppercase tracking-wide text-[#2B1610]/50 block mb-1">Breakfast from</label>
-            <input
-              type="time"
-              value={bhojan.breakfast_time}
-              onChange={(e) => setBhojan({ ...bhojan, breakfast_time: e.target.value })}
-              className="border border-[#2B1610]/20 bg-white px-2 py-1.5 text-sm w-full"
-            />
-          </div>
-          <div>
-            <label className="text-xs uppercase tracking-wide text-[#2B1610]/50 block mb-1">Lunch from</label>
-            <input
-              type="time"
-              value={bhojan.lunch_time}
-              onChange={(e) => setBhojan({ ...bhojan, lunch_time: e.target.value })}
-              className="border border-[#2B1610]/20 bg-white px-2 py-1.5 text-sm w-full"
-            />
-          </div>
-          <div>
-            <label className="text-xs uppercase tracking-wide text-[#2B1610]/50 block mb-1">Dinner from</label>
-            <input
-              type="time"
-              value={bhojan.dinner_time}
-              onChange={(e) => setBhojan({ ...bhojan, dinner_time: e.target.value })}
-              className="border border-[#2B1610]/20 bg-white px-2 py-1.5 text-sm w-full"
-            />
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
+          {[
+            ['Breakfast', 'breakfast_time', 'breakfast_end'],
+            ['Lunch', 'lunch_time', 'lunch_end'],
+            ['Dinner', 'dinner_time', 'dinner_end'],
+          ].map(([label, startKey, endKey]) => (
+            <div key={label} className="border border-[#2B1610]/10 bg-white/40 p-2.5 space-y-2">
+              <p className="text-xs font-medium uppercase tracking-wide text-[#2B1610]/70">{label}</p>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[10px] uppercase tracking-wide text-[#2B1610]/50 block mb-0.5">From</label>
+                  <input
+                    type="time"
+                    value={bhojan[startKey]}
+                    onChange={(e) => setBhojan({ ...bhojan, [startKey]: e.target.value })}
+                    className="border border-[#2B1610]/20 bg-white px-2 py-1 text-xs w-full"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase tracking-wide text-[#2B1610]/50 block mb-0.5">To</label>
+                  <input
+                    type="time"
+                    value={bhojan[endKey]}
+                    onChange={(e) => setBhojan({ ...bhojan, [endKey]: e.target.value })}
+                    className="border border-[#2B1610]/20 bg-white px-2 py-1 text-xs w-full"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
           <div>
