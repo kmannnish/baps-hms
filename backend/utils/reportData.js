@@ -21,7 +21,18 @@ async function revenueBetween(pool, start, end) {
        AND checkin_date >= $1 AND checkin_date <= $2`,
     [start, end]
   );
-  return { revenue: Number(rows[0].revenue), bookings: rows[0].bookings };
+  let addonRev = 0;
+  try {
+    const { rows: extRows } = await pool.query(
+      `SELECT COALESCE(SUM(total_amount), 0)::numeric AS ext_rev
+       FROM addon_bills
+       WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date >= $1
+         AND (created_at AT TIME ZONE 'Asia/Kolkata')::date <= $2`,
+      [start, end]
+    );
+    addonRev = Number(extRows[0]?.ext_rev || 0);
+  } catch { /* addon_bills table may not exist yet */ }
+  return { revenue: Number(rows[0].revenue) + addonRev, bookings: rows[0].bookings };
 }
 
 // Per-room-type physical-room status snapshot (how many ready/occupied right

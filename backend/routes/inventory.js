@@ -193,11 +193,30 @@ module.exports = function (io) {
 
   router.get('/addon-bills', requireAuth, asyncHandler(async (req, res) => {
     await ensureAddonBillsTable();
+    const { from, to, search } = req.query;
+    const where = [];
+    const params = [];
+    if (from) {
+      params.push(from);
+      where.push(`(created_at AT TIME ZONE 'Asia/Kolkata')::date >= $${params.length}`);
+    }
+    if (to) {
+      params.push(to);
+      where.push(`(created_at AT TIME ZONE 'Asia/Kolkata')::date <= $${params.length}`);
+    }
+    if (search && String(search).trim()) {
+      params.push(`%${String(search).trim()}%`);
+      const p = `$${params.length}`;
+      where.push(`(guest_name ILIKE ${p} OR COALESCE(mobile, '') ILIKE ${p} OR bill_code ILIKE ${p})`);
+    }
+    const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
     const { rows } = await pool.query(
       `SELECT id, bill_code, guest_name, mobile, items, total_amount, payment_method, note, created_at
        FROM addon_bills
+       ${clause}
        ORDER BY created_at DESC
-       LIMIT 30`
+       LIMIT 100`,
+      params
     );
     res.json(rows);
   }));
@@ -244,6 +263,49 @@ module.exports = function (io) {
       [billCode, guestName, mobile, JSON.stringify(items), totalAmount, paymentMethod, note, req.user.id]
     );
     res.status(201).json(rows[0]);
+  }));
+
+  router.put('/addon-bills/:id', requireAuth, requirePermission('can_checkin_checkout'), asyncHandler(async (req, res) => {
+    await ensureAddonBillsTable();
+    const guestName = String(req.body.guestName || '').trim() || 'Outside Guest';
+    const mobile = String(req.body.mobile || '').trim() || null;
+    const paymentMethod = ['cash', 'upi', 'card', 'foc'].includes(req.body.paymentMethod)
+      ? req.body.paymentMethod
+      : 'cash';
+    const note = String(req.body.note || '').trim();
+    const items = Array.isArray(req.body.items)
+      ? req.body.items
+          .map((it) => ({
+            id: it.id || null,
+            name: String(it.name || '').trim(),
+            price: Math.max(0, Number(it.price) || 0),
+            qty: Math.max(0, Math.floor(Number(it.qty) || 0)),
+          }))
+          .filter((it) => it.name && it.qty > 0)
+      : [];
+
+    if (!items.length) {
+      return res.status(400).json({ error: 'NO_ITEMS', message: 'Select at least one add-on item.' });
+    }
+
+    const rawTotal = items.reduce((sum, it) => sum + it.price * it.qty, 0);
+    const totalAmount = paymentMethod === 'foc' ? 0 : Math.round(rawTotal);
+
+    const { rows } = await pool.query(
+      `UPDATE addon_bills
+       SET guest_name = $1, mobile = $2, items = $3::jsonb, total_amount = $4, payment_method = $5, note = $6
+       WHERE id = $7
+       RETURNING *`,
+      [guestName, mobile, JSON.stringify(items), totalAmount, paymentMethod, note, req.params.id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'BILL_NOT_FOUND' });
+    res.json(rows[0]);
+  }));
+
+  router.delete('/addon-bills/:id', requireAuth, requirePermission('can_checkin_checkout'), asyncHandler(async (req, res) => {
+    await ensureAddonBillsTable();
+    await pool.query(`DELETE FROM addon_bills WHERE id = $1`, [req.params.id]);
+    res.status(204).end();
   }));
 
   return router;

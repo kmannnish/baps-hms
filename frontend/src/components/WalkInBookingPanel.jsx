@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Phone, Check, X, Users, Calendar, Clock, Upload, QrCode, AlertCircle, Eye, LogIn as CheckInIcon, MessageCircle, Printer, CheckCircle2, Copy, Utensils } from 'lucide-react';
+import { Plus, Phone, Check, X, Users, Calendar, Clock, Upload, QrCode, AlertCircle, Eye, LogIn as CheckInIcon, MessageCircle, Printer, CheckCircle2, Copy, Utensils, Pencil, Trash2 } from 'lucide-react';
 import QRUploadTrigger from './QRUploadTrigger';
 import GuestDetailModal from './GuestDetailModal';
 import SantReferenceInput from './SantReferenceInput';
@@ -65,6 +65,8 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
   const [addonBills, setAddonBills] = useState([]);
   const [showNewForm, setShowNewForm] = useState(false);
   const [showAddonBill, setShowAddonBill] = useState(false);
+  const [editingAddonBill, setEditingAddonBill] = useState(null);
+  const [confirmDeleteBillId, setConfirmDeleteBillId] = useState(null);
   const [recentBooking, setRecentBooking] = useState(null);
   const [recentAddonBill, setRecentAddonBill] = useState(null);
   const [decidingBooking, setDecidingBooking] = useState(null);
@@ -295,8 +297,8 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
                     </div>
                     <p className="text-xs text-[#2B1610]/60 mt-0.5">{summary}{bill.note ? ` · ${bill.note}` : ''}</p>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="font-serif text-base text-[#2B1610]">₹{Number(bill.total_amount || 0).toLocaleString('en-IN')}</span>
+                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <span className="font-serif text-base text-[#2B1610] mr-1">₹{Number(bill.total_amount || 0).toLocaleString('en-IN')}</span>
                     {phone && (
                       <a
                         href={`https://wa.me/${phone}?text=${encodeURIComponent(waText)}`}
@@ -307,6 +309,34 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
                         <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
                       </a>
                     )}
+                    <button
+                      onClick={() => setEditingAddonBill(bill)}
+                      className="flex items-center gap-1 border border-[#2B1610]/20 text-[#2B1610]/70 px-2 py-1 text-xs hover:border-[#2B1610]/40"
+                    >
+                      <Pencil className="w-3 h-3" /> Edit
+                    </button>
+                    {confirmDeleteBillId !== bill.id ? (
+                      <button
+                        onClick={() => setConfirmDeleteBillId(bill.id)}
+                        className="flex items-center gap-1 border border-[#8C3B3B]/30 text-[#8C3B3B] px-2 py-1 text-xs hover:bg-[#8C3B3B]/10"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    ) : (
+                      <button
+                        onClick={async () => {
+                          await fetch(`${apiBaseUrl}/inventory/addon-bills/${bill.id}`, {
+                            method: 'DELETE',
+                            headers: authHeaders,
+                          });
+                          setConfirmDeleteBillId(null);
+                          loadAddonBills();
+                        }}
+                        className="bg-[#8C3B3B] text-white px-2.5 py-1 text-xs"
+                      >
+                        Confirm delete
+                      </button>
+                    )}
                   </div>
                 </div>
               );
@@ -315,14 +345,16 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
         </div>
       )}
 
-      {showAddonBill && (
+      {(showAddonBill || editingAddonBill) && (
         <ExtraAddonBillModal
+          initialBill={editingAddonBill}
           apiBaseUrl={apiBaseUrl}
           token={token}
-          onCancel={() => setShowAddonBill(false)}
-          onCreated={(created) => {
+          onCancel={() => { setShowAddonBill(false); setEditingAddonBill(null); }}
+          onCreated={(saved) => {
             setShowAddonBill(false);
-            setRecentAddonBill(created);
+            setEditingAddonBill(null);
+            setRecentAddonBill(saved);
             loadAddonBills();
           }}
         />
@@ -1344,21 +1376,43 @@ export function DecisionModal({ booking, roomTypes, apiBaseUrl, token, onCancel,
   );
 }
 
-function ExtraAddonBillModal({ apiBaseUrl, token, onCancel, onCreated }) {
-  const [guestName, setGuestName] = useState('');
-  const [mobile, setMobile] = useState('');
-  const [note, setNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('cash');
+export function ExtraAddonBillModal({ initialBill = null, apiBaseUrl, token, onCancel, onCreated }) {
+  const [guestName, setGuestName] = useState(initialBill?.guest_name || '');
+  const [mobile, setMobile] = useState(initialBill?.mobile || '');
+  const [note, setNote] = useState(initialBill?.note || '');
+  const [paymentMethod, setPaymentMethod] = useState(initialBill?.payment_method || 'cash');
   const [addons, setAddons] = useState([]);
-  const [qtys, setQtys] = useState({});
+  const [qtys, setQtys] = useState(() => {
+    const map = {};
+    if (Array.isArray(initialBill?.items)) {
+      initialBill.items.forEach((it) => {
+        if (it.id) map[it.id] = Number(it.qty) || 0;
+      });
+    }
+    return map;
+  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     fetchArray(`${apiBaseUrl}/inventory/addons`).then((list) => {
-      setAddons(list.filter((a) => a.is_active !== false));
+      const activeList = list.filter((a) => a.is_active !== false);
+      setAddons(activeList);
+      // Fallback match by name if an initialBill item had no id match
+      if (Array.isArray(initialBill?.items)) {
+        setQtys((prev) => {
+          const next = { ...prev };
+          initialBill.items.forEach((it) => {
+            if (!next[it.id]) {
+              const found = activeList.find((a) => a.name === it.name);
+              if (found) next[found.id] = Number(it.qty) || 0;
+            }
+          });
+          return next;
+        });
+      }
     });
-  }, [apiBaseUrl]);
+  }, [apiBaseUrl, initialBill]);
 
   const selectedItems = addons
     .map((a) => ({ id: a.id, name: a.name, price: Number(a.price) || 0, qty: qtys[a.id] || 0 }))
@@ -1374,8 +1428,11 @@ function ExtraAddonBillModal({ apiBaseUrl, token, onCancel, onCreated }) {
     }
     setSubmitting(true);
     try {
-      const res = await fetch(`${apiBaseUrl}/inventory/addon-bills`, {
-        method: 'POST',
+      const url = initialBill
+        ? `${apiBaseUrl}/inventory/addon-bills/${initialBill.id}`
+        : `${apiBaseUrl}/inventory/addon-bills`;
+      const res = await fetch(url, {
+        method: initialBill ? 'PUT' : 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           guestName: guestName.trim() || 'Outside Guest',

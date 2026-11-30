@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { IndianRupee, BedDouble, TrendingUp, Search, Loader2, Download, Eye, EyeOff, CalendarDays, Printer, MessageCircle, RotateCcw, Pencil, Ban, Trash2 } from 'lucide-react';
+import { IndianRupee, BedDouble, TrendingUp, Search, Loader2, Download, Eye, EyeOff, CalendarDays, Printer, MessageCircle, RotateCcw, Pencil, Ban, Trash2, Utensils } from 'lucide-react';
 import { fetchArray, fetchObject } from '../lib/api';
 import { fmtDate } from '../lib/datetime';
 import { printReceipt, openWhatsAppReceipt } from '../lib/receipt';
 import OccupancyCalendar from './OccupancyCalendar';
 import EditBookingModal from './EditBookingModal';
+import { ExtraAddonBillModal } from './WalkInBookingPanel';
 
 /**
  * HistoryReports
@@ -38,6 +39,9 @@ export default function HistoryReports({
 }) {
   const [stats, setStats] = useState(null);
   const [history, setHistory] = useState([]);
+  const [addonBills, setAddonBills] = useState([]);
+  const [editingAddonBill, setEditingAddonBill] = useState(null);
+  const [confirmDeleteBillId, setConfirmDeleteBillId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({ from: '', to: '', status: '', channel: '', search: '' });
   const [incomeVisible, setIncomeVisible] = useState(false);
@@ -67,6 +71,14 @@ export default function HistoryReports({
     const params = new URLSearchParams();
     Object.entries(f).forEach(([k, v]) => { if (v) params.set(k, v); });
     setHistory(await fetchArray(`${apiBaseUrl}/bookings/history?${params}`, { headers: authHeaders }));
+  }, [apiBaseUrl, token]);
+
+  const loadAddonBills = useCallback(async (f) => {
+    const params = new URLSearchParams();
+    if (f?.from) params.set('from', f.from);
+    if (f?.to) params.set('to', f.to);
+    if (f?.search) params.set('search', f.search);
+    setAddonBills(await fetchArray(`${apiBaseUrl}/inventory/addon-bills?${params}`, { headers: authHeaders }));
   }, [apiBaseUrl, token]);
 
   // Undo an accidental checkout: flip the booking back to checked_in and put the
@@ -142,13 +154,14 @@ export default function HistoryReports({
 
   useEffect(() => {
     setLoading(true);
-    Promise.all([loadStats(), loadHistory(filters)]).finally(() => setLoading(false));
+    Promise.all([loadStats(), loadHistory(filters), loadAddonBills(filters)]).finally(() => setLoading(false));
     /* eslint-disable-next-line */
   }, []);
 
   const applyFilters = () => {
     loadStats(filters.from && filters.to ? filters : null);
     loadHistory(filters);
+    loadAddonBills(filters);
   };
 
   // Cancel (soft, keeps history) or Delete (permanent) a booking — Admin only.
@@ -508,6 +521,117 @@ export default function HistoryReports({
         </table>
         </div>
       </div>
+
+      {/* Extra / Food Bills (Outside Guests) */}
+      <div className="mt-10 border-t border-[#2B1610]/10 pt-6">
+        <h3 className="font-serif text-lg text-[#2B1610] mb-3 flex items-center gap-2">
+          <Utensils className="w-4 h-4 text-[#B8792F]" /> Extra / Food Bills (Outside Guests)
+        </h3>
+        {addonBills.length === 0 ? (
+          <p className="text-sm text-[#2B1610]/40">No extra / food bills match these filters.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs uppercase tracking-wide text-[#2B1610]/40 border-b border-[#2B1610]/10">
+                  <th className="py-2 font-normal">Bill / Guest</th>
+                  <th className="py-2 font-normal">Items</th>
+                  <th className="py-2 font-normal">Date</th>
+                  <th className="py-2 font-normal">Amount</th>
+                  <th className="py-2 font-normal">Method</th>
+                  <th className="py-2 font-normal text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {addonBills.map((bill) => {
+                  const items = Array.isArray(bill.items) ? bill.items : [];
+                  const summary = items.map((it) => `${it.name} × ${it.qty}`).join(', ');
+                  const rawPhone = (bill.mobile || '').replace(/\D/g, '');
+                  const phone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+                  const waText = `BAPS Jaipur Utara\nBill: ${bill.bill_code}\nGuest: ${bill.guest_name}\nItems: ${summary}\nTotal: ₹${Number(bill.total_amount || 0).toLocaleString('en-IN')} (${(bill.payment_method || '').toUpperCase()})\nJay Swaminarayan`;
+                  return (
+                    <tr key={bill.id} className="border-b border-[#2B1610]/5">
+                      <td className="py-2.5">
+                        <span className="inline-block font-mono text-[10px] bg-[#2B1610]/5 text-[#2B1610]/70 px-1.5 py-0.5 mb-0.5">{bill.bill_code}</span>
+                        <p className="text-[#2B1610]">{bill.guest_name}</p>
+                        {bill.mobile && <p className="text-xs text-[#2B1610]/40">{bill.mobile}</p>}
+                      </td>
+                      <td className="py-2.5 text-[#2B1610]/70 text-xs">{summary}{bill.note ? ` · ${bill.note}` : ''}</td>
+                      <td className="py-2.5 text-[#2B1610]/60 text-xs">{fmtDate(bill.created_at)}</td>
+                      <td className="py-2.5 font-medium text-[#2B1610]">₹{Number(bill.total_amount || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5 text-xs uppercase text-[#4A6D5C]">{bill.payment_method}</td>
+                      <td className="py-2.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {phone && (
+                            <a
+                              href={`https://wa.me/${phone}?text=${encodeURIComponent(waText)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="border border-[#4A6D5C]/30 text-[#4A6D5C] px-2 py-1 text-xs hover:bg-[#4A6D5C]/10"
+                              title="Send WhatsApp receipt"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                          {canManageCheckout && (
+                            <>
+                              <button
+                                onClick={() => setEditingAddonBill(bill)}
+                                className="flex items-center gap-1 border border-[#2B1610]/20 text-[#2B1610]/80 px-2 py-1 text-xs hover:border-[#2B1610]/40"
+                              >
+                                <Pencil className="w-3 h-3" /> Edit
+                              </button>
+                              {confirmDeleteBillId !== bill.id ? (
+                                <button
+                                  onClick={() => setConfirmDeleteBillId(bill.id)}
+                                  className="border border-[#8C3B3B]/30 text-[#8C3B3B] px-2 py-1 text-xs hover:bg-[#8C3B3B]/10"
+                                  title="Delete extra bill"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={async () => {
+                                    await fetch(`${apiBaseUrl}/inventory/addon-bills/${bill.id}`, {
+                                      method: 'DELETE',
+                                      headers: authHeaders,
+                                    });
+                                    setConfirmDeleteBillId(null);
+                                    loadAddonBills(filters);
+                                    loadStats(filters.from && filters.to ? filters : null);
+                                  }}
+                                  className="bg-[#8C3B3B] text-white px-2 py-1 text-xs"
+                                >
+                                  Confirm
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {editingAddonBill && (
+        <ExtraAddonBillModal
+          initialBill={editingAddonBill}
+          apiBaseUrl={apiBaseUrl}
+          token={token}
+          onCancel={() => setEditingAddonBill(null)}
+          onCreated={(saved) => {
+            setEditingAddonBill(null);
+            setActionMsg({ ok: true, text: `Updated Extra / Food Bill ${saved?.bill_code || ''}.` });
+            loadAddonBills(filters);
+            loadStats(filters.from && filters.to ? filters : null);
+          }}
+        />
+      )}
 
       {editing && (
         <EditBookingModal
