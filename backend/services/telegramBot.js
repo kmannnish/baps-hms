@@ -477,10 +477,10 @@ async function handleCallbackQuery(cq, io) {
 
       await pool.query(
         `UPDATE bookings
-         SET status = $1,
-             billing_tier = COALESCE($2, billing_tier),
-             final_amount = COALESCE($3, final_amount),
-             approved_at = CASE WHEN $1 = 'approved' THEN now() ELSE approved_at END,
+         SET status = $1::varchar,
+             billing_tier = COALESCE($2::varchar, billing_tier),
+             final_amount = COALESCE($3::numeric, final_amount),
+             approved_at = CASE WHEN $1::text = 'approved' THEN now() ELSE approved_at END,
              updated_at = now()
          WHERE id = $4`,
         [nextStatus, action === 'approve' ? (tier || 'paid') : null, action === 'approve' ? finalAmount : null, b.id]
@@ -539,8 +539,8 @@ async function handleCallbackQuery(cq, io) {
           (booking_code, channel, num_rooms, guest_name, mobile, guest_city, pax_men, pax_women, pax_children,
            checkin_date, checkout_date, sant_reference_name, room_type_id, status, billing_tier, final_amount,
            preferred_arrival_time, preferred_departure_time, approved_at)
-         VALUES ($1,'online',1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-           CASE WHEN $12 = 'approved' THEN now() ELSE NULL END)
+         VALUES ($1,'online',1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::varchar,$13::varchar,$14::numeric,$15,$16,
+           CASE WHEN $12::text = 'approved' THEN now() ELSE NULL END)
          RETURNING *`,
         [
           bookingCode,
