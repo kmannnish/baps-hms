@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { DoorOpen, Users } from 'lucide-react';
+import { DoorOpen, Users, Snowflake, Wind, BedDouble, Building2 } from 'lucide-react';
 
 /**
  * FloorBoard
@@ -21,6 +21,43 @@ const STATUS_STYLES = {
   maintenance: { bg: '#6B7280', label: 'Maintenance' },
 };
 
+function getRoomTypeVisual(room) {
+  const n = String(room?.roomType || room?.name || '').toLowerCase();
+  if (room?.isHall || n.includes('hall')) {
+    return {
+      Icon: Building2,
+      pill: 'bg-[#B8792F]/15 text-[#8A5414] border-[#B8792F]/35',
+      tint: 'bg-[#FBF6EC]',
+    };
+  }
+  if (room?.isShared || n.includes('dorm')) {
+    return {
+      Icon: BedDouble,
+      pill: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+      tint: 'bg-[#F8F7FC]',
+    };
+  }
+  if (n.includes('non')) {
+    return {
+      Icon: Wind,
+      pill: 'bg-amber-50 text-amber-800 border-amber-200',
+      tint: 'bg-[#FCF9F2]',
+    };
+  }
+  if (n.includes('ac')) {
+    return {
+      Icon: Snowflake,
+      pill: 'bg-sky-50 text-sky-700 border-sky-200',
+      tint: 'bg-[#F4F9FC]',
+    };
+  }
+  return {
+    Icon: DoorOpen,
+    pill: 'bg-[#2B1610]/5 text-[#2B1610]/70 border-[#2B1610]/15',
+    tint: 'bg-[#F8F4EC]',
+  };
+}
+
 function RoomSlot({ room, onSelectRoom }) {
   const isPartial = room.isShared && room.occupiedCount > 0 && room.occupiedCount < (room.bedCount || 1);
   const style = isPartial
@@ -28,10 +65,12 @@ function RoomSlot({ room, onSelectRoom }) {
     : (STATUS_STYLES[room.status] ?? STATUS_STYLES.ready);
   const isOverstayWarning = room.status === 'occupied' && room.checkoutTime && new Date(room.checkoutTime) < new Date();
   const unit = room.isHall ? 'pax' : 'beds';
+  const tv = getRoomTypeVisual(room);
+  const TypeIcon = tv.Icon;
   return (
     <button
       onClick={() => onSelectRoom?.(room)}
-      className={`relative flex flex-col items-start gap-1.5 border bg-[#F8F4EC] px-3 py-3 text-left hover:border-[#2B1610]/30 transition-colors ${
+      className={`relative flex flex-col items-start gap-1.5 border ${tv.tint} px-3 py-3 text-left hover:border-[#2B1610]/30 transition-colors ${
         isOverstayWarning ? 'border-[#8C3B3B] ring-2 ring-[#8C3B3B] animate-pulse' : 'border-[#2B1610]/10'
       }`}
       style={{ borderLeft: `4px solid ${style.bg}` }}
@@ -44,7 +83,8 @@ function RoomSlot({ room, onSelectRoom }) {
           </span>
         )}
       </div>
-      <span className="text-[11px] uppercase tracking-wide text-[#2B1610]/40">
+      <span className={`inline-flex items-center gap-1 border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide ${tv.pill}`}>
+        <TypeIcon className="w-3 h-3 shrink-0" />
         {room.roomType}
       </span>
       <div className="flex items-center gap-1.5 mt-0.5">
@@ -84,6 +124,7 @@ export default function FloorBoard({ floors = [], onSelectRoom }) {
   // fast glance. Selecting a real floor id narrows to that floor (the original
   // behaviour). Defaulting to 'ALL' makes the quick overview the landing view.
   const [activeFloorId, setActiveFloorId] = useState('ALL');
+  const [activeTypeFilter, setActiveTypeFilter] = useState('ALL');
   const isAll = activeFloorId === 'ALL';
 
   const activeFloor = useMemo(
@@ -106,7 +147,16 @@ export default function FloorBoard({ floors = [], onSelectRoom }) {
     scopedRooms.forEach((r) => {
       const name = r.roomType || 'Other';
       if (!map.has(name)) {
-        map.set(name, { name, total: 0, ready: 0, occupied: 0, isShared: !!r.isShared, freeBeds: 0 });
+        map.set(name, {
+          name,
+          total: 0,
+          ready: 0,
+          occupied: 0,
+          isShared: !!r.isShared,
+          isHall: !!r.isHall,
+          freeBeds: 0,
+          visual: getRoomTypeVisual(r),
+        });
       }
       const g = map.get(name);
       g.total += 1;
@@ -166,23 +216,46 @@ export default function FloorBoard({ floors = [], onSelectRoom }) {
         ))}
       </div>
 
-      {/* Availability by Room Type */}
+      {/* 1-Tap Room-Type Filter Pills + Availability */}
       {byRoomType.length > 0 && (
         <div className="flex flex-wrap gap-2 mb-5">
-          {byRoomType.map((rt) => (
-            <div
-              key={rt.name}
-              className="border border-[#2B1610]/10 bg-white/60 px-2.5 py-1 text-xs text-[#2B1610]/80 flex items-center gap-1.5"
-            >
-              <span className="font-medium text-[#2B1610]">{rt.name}:</span>
-              <span className={rt.ready > 0 ? 'text-[#4A6D5C] font-medium' : 'text-[#8C3B3B] font-medium'}>
-                {rt.ready}/{rt.total} ready
-              </span>
-              {rt.isShared && rt.freeBeds > 0 && (
-                <span className="text-[11px] text-[#2B1610]/50">({rt.freeBeds} beds free)</span>
-              )}
-            </div>
-          ))}
+          <button
+            type="button"
+            onClick={() => setActiveTypeFilter('ALL')}
+            className={`border px-2.5 py-1 text-xs transition-colors ${
+              activeTypeFilter === 'ALL'
+                ? 'border-[#2B1610] bg-[#2B1610] text-[#F8F4EC]'
+                : 'border-[#2B1610]/15 bg-white/70 text-[#2B1610]/70 hover:border-[#2B1610]/30'
+            }`}
+          >
+            All types ({scopedRooms.length})
+          </button>
+          {byRoomType.map((rt) => {
+            const Icon = rt.visual.Icon;
+            const active = activeTypeFilter === rt.name;
+            return (
+              <button
+                type="button"
+                key={rt.name}
+                onClick={() => setActiveTypeFilter(active ? 'ALL' : rt.name)}
+                className={`border px-2.5 py-1 text-xs flex items-center gap-1.5 transition-all ${
+                  active
+                    ? 'border-[#2B1610] ring-1 ring-[#2B1610] bg-white'
+                    : 'border-[#2B1610]/15 bg-white/70 hover:border-[#2B1610]/35'
+                }`}
+              >
+                <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 border text-[10px] font-medium ${rt.visual.pill}`}>
+                  <Icon className="w-3 h-3" /> {rt.name}
+                </span>
+                <span className={rt.ready > 0 ? 'text-[#4A6D5C] font-medium' : 'text-[#8C3B3B] font-medium'}>
+                  {rt.ready}/{rt.total} ready
+                </span>
+                {rt.isShared && rt.freeBeds > 0 && (
+                  <span className="text-[11px] text-[#2B1610]/50">({rt.freeBeds} free)</span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -190,7 +263,11 @@ export default function FloorBoard({ floors = [], onSelectRoom }) {
       {isAll ? (
         <div className="space-y-6">
           {floors.map((floor) => {
-            const rooms = floor.rooms || [];
+            const allFloorRooms = floor.rooms || [];
+            const rooms = activeTypeFilter === 'ALL'
+              ? allFloorRooms
+              : allFloorRooms.filter((r) => (r.roomType || 'Other') === activeTypeFilter);
+            if (activeTypeFilter !== 'ALL' && rooms.length === 0) return null;
             return (
               <div key={floor.id}>
                 <div className="flex items-baseline justify-between mb-2 border-b border-[#2B1610]/10 pb-1">
@@ -219,7 +296,10 @@ export default function FloorBoard({ floors = [], onSelectRoom }) {
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-          {activeFloor?.rooms.map((room) => (
+          {(activeTypeFilter === 'ALL'
+            ? (activeFloor?.rooms || [])
+            : (activeFloor?.rooms || []).filter((r) => (r.roomType || 'Other') === activeTypeFilter)
+          ).map((room) => (
             <RoomSlot key={room.id} room={room} onSelectRoom={onSelectRoom} />
           ))}
           {!activeFloor?.rooms.length && (
