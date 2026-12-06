@@ -783,6 +783,14 @@ module.exports = function (io) {
       }
 
       const totalBeds = Math.max(1, (bInfo.pax_men || 0) + (bInfo.pax_women || 0) + (bInfo.pax_children || 0));
+      // Update booking status to 'checked_in' BEFORE allocateRoomsForCheckin so
+      // syncRoomStatus counts this booking as checked_in and marks the room 'occupied'.
+      const { rows } = await client.query(
+        `UPDATE bookings SET room_id = $1, status = 'checked_in', ata_actual_arrival = now(), updated_at = now()
+         WHERE id = $2 RETURNING *`,
+        [roomIds[0], id]
+      );
+
       const alloc = await allocateRoomsForCheckin(client, {
         bookingId: id,
         roomIds,
@@ -793,12 +801,6 @@ module.exports = function (io) {
         await client.query('ROLLBACK');
         return res.status(alloc.error.status).json({ error: alloc.error.code, message: alloc.error.message });
       }
-
-      const { rows } = await client.query(
-        `UPDATE bookings SET room_id = $1, status = 'checked_in', ata_actual_arrival = now(), updated_at = now()
-         WHERE id = $2 RETURNING *`,
-        [roomIds[0], id]
-      );
 
       await client.query(
         `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, metadata)

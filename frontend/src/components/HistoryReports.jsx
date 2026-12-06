@@ -40,6 +40,10 @@ export default function HistoryReports({
   const [stats, setStats] = useState(null);
   const [history, setHistory] = useState([]);
   const [addonBills, setAddonBills] = useState([]);
+  const [paymentReport, setPaymentReport] = useState({ summary: null, transactions: [] });
+  const [payRange, setPayRange] = useState('today'); // 'today' | '3d' | '7d' | 'custom'
+  const [payFrom, setPayFrom] = useState('');
+  const [payTo, setPayTo] = useState('');
   const [editingAddonBill, setEditingAddonBill] = useState(null);
   const [confirmDeleteBillId, setConfirmDeleteBillId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -80,6 +84,23 @@ export default function HistoryReports({
     if (f?.search) params.set('search', f.search);
     setAddonBills(await fetchArray(`${apiBaseUrl}/inventory/addon-bills?${params}`, { headers: authHeaders }));
   }, [apiBaseUrl, token]);
+
+  const loadPayments = useCallback(async (mode = payRange, cFrom = payFrom, cTo = payTo) => {
+    const istNow = new Date(Date.now() + 330 * 60 * 1000);
+    const today = istNow.toISOString().slice(0, 10);
+    const ago = (n) => new Date(istNow.getTime() - n * 86400000).toISOString().slice(0, 10);
+    let from = today;
+    let to = today;
+    if (mode === '3d') from = ago(2);
+    else if (mode === '7d') from = ago(6);
+    else if (mode === 'custom' && cFrom && cTo) { from = cFrom; to = cTo; }
+    const data = await fetchObject(
+      `${apiBaseUrl}/reports/payments?from=${from}&to=${to}`,
+      { headers: authHeaders },
+      { summary: null, transactions: [] }
+    );
+    setPaymentReport(data);
+  }, [apiBaseUrl, token, payRange, payFrom, payTo]);
 
   // Undo an accidental checkout: flip the booking back to checked_in and put the
   // guest back into room(s). A single-room booking reuses its primary room_id (we
@@ -154,7 +175,7 @@ export default function HistoryReports({
 
   useEffect(() => {
     setLoading(true);
-    Promise.all([loadStats(), loadHistory(filters), loadAddonBills(filters)]).finally(() => setLoading(false));
+    Promise.all([loadStats(), loadHistory(filters), loadAddonBills(filters), loadPayments('today')]).finally(() => setLoading(false));
     /* eslint-disable-next-line */
   }, []);
 
@@ -216,6 +237,106 @@ export default function HistoryReports({
 
   return (
     <div className="space-y-8">
+      {/* Received Payments & Cash Summary */}
+      <div className="border border-[#2B1610]/15 bg-white/50 p-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
+          <h3 className="font-serif text-lg text-[#2B1610] flex items-center gap-2">
+            <IndianRupee className="w-4 h-4 text-[#4A6D5C]" /> Received Payments
+          </h3>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[
+              ['today', 'Today'],
+              ['3d', 'Last 3 Days'],
+              ['7d', 'Last 7 Days'],
+              ['custom', 'Custom'],
+            ].map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => {
+                  setPayRange(key);
+                  if (key !== 'custom') loadPayments(key);
+                }}
+                className={`px-2.5 py-1 text-xs border ${
+                  payRange === key
+                    ? 'border-[#2B1610] bg-[#2B1610] text-[#F8F4EC]'
+                    : 'border-[#2B1610]/20 bg-white text-[#2B1610]/70'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {payRange === 'custom' && (
+          <div className="flex items-center gap-2 flex-wrap mb-3">
+            <input type="date" value={payFrom} onChange={(e) => setPayFrom(e.target.value)} className="border border-[#2B1610]/20 bg-white px-2.5 py-1 text-xs" />
+            <span className="text-xs text-[#2B1610]/50">to</span>
+            <input type="date" value={payTo} onChange={(e) => setPayTo(e.target.value)} className="border border-[#2B1610]/20 bg-white px-2.5 py-1 text-xs" />
+            <button
+              type="button"
+              onClick={() => loadPayments('custom', payFrom, payTo)}
+              className="bg-[#2B1610] text-[#F8F4EC] px-3 py-1 text-xs"
+            >
+              Show
+            </button>
+          </div>
+        )}
+
+        {paymentReport.summary && (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+            <div className="border border-[#4A6D5C]/30 bg-[#4A6D5C]/5 p-3">
+              <p className="text-[10px] uppercase tracking-wide text-[#2B1610]/50">Selected Period Total</p>
+              <p className="font-serif text-xl text-[#4A6D5C]">₹{Number(paymentReport.summary.filteredTotal || 0).toLocaleString('en-IN')}</p>
+            </div>
+            <div className="border border-[#2B1610]/10 bg-white p-3">
+              <p className="text-[10px] uppercase tracking-wide text-[#2B1610]/50">Cash</p>
+              <p className="font-serif text-lg text-[#2B1610]">₹{Number(paymentReport.summary.byMethod?.cash || 0).toLocaleString('en-IN')}</p>
+            </div>
+            <div className="border border-[#2B1610]/10 bg-white p-3">
+              <p className="text-[10px] uppercase tracking-wide text-[#2B1610]/50">UPI / Card</p>
+              <p className="font-serif text-lg text-[#2B1610]">
+                ₹{Number((paymentReport.summary.byMethod?.upi || 0) + (paymentReport.summary.byMethod?.card || 0)).toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div className="border border-[#2B1610]/10 bg-white p-3">
+              <p className="text-[10px] uppercase tracking-wide text-[#2B1610]/50">Today · 3d · 7d</p>
+              <p className="text-xs text-[#2B1610]/80 mt-1">
+                ₹{Number(paymentReport.summary.today || 0).toLocaleString('en-IN')} · ₹{Number(paymentReport.summary.last3Days || 0).toLocaleString('en-IN')} · ₹{Number(paymentReport.summary.last7Days || 0).toLocaleString('en-IN')}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {paymentReport.transactions?.length > 0 && (
+          <div className="overflow-x-auto max-h-56 overflow-y-auto border-t border-[#2B1610]/10 pt-2">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left uppercase tracking-wide text-[#2B1610]/40 border-b border-[#2B1610]/10">
+                  <th className="py-1.5 font-normal">Guest</th>
+                  <th className="py-1.5 font-normal">ID</th>
+                  <th className="py-1.5 font-normal">Method</th>
+                  <th className="py-1.5 font-normal">Date</th>
+                  <th className="py-1.5 font-normal text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paymentReport.transactions.map((t) => (
+                  <tr key={`${t.source}-${t.id}`} className="border-b border-[#2B1610]/5">
+                    <td className="py-1.5 text-[#2B1610]">{t.guest_name}</td>
+                    <td className="py-1.5 font-mono text-[#2B1610]/60">{t.booking_code || '-'}</td>
+                    <td className="py-1.5 uppercase text-[#4A6D5C]">{t.method}</td>
+                    <td className="py-1.5 text-[#2B1610]/50">{fmtDate(t.created_at)}</td>
+                    <td className="py-1.5 text-right font-medium text-[#2B1610]">₹{Number(t.amount || 0).toLocaleString('en-IN')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       {/* Revenue cards */}
       <div>
         <h3 className="font-serif text-lg text-[#2B1610] mb-3 flex items-center gap-2">

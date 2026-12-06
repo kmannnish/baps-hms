@@ -329,9 +329,6 @@ export default function CustomerBookingForm({ roomTypes = [], onSubmit, apiBaseU
                 }`}
               >
                 <p className="font-serif text-base">{rt.name}</p>
-                <p className="text-xs mt-0.5">
-                  {full ? 'Fully booked for these dates' : checkingAvailability ? 'Checking…' : 'Available'}
-                </p>
               </button>
             );
           })}
@@ -347,24 +344,30 @@ export default function CustomerBookingForm({ roomTypes = [], onSubmit, apiBaseU
       </div>
 
       {/* Preferred times */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Field label="Preferred arrival time (optional)" icon={Clock}>
-          <input
-            type="time"
-            value={form.preferredArrivalTime}
-            onChange={(e) => update({ preferredArrivalTime: e.target.value })}
-            className="w-full border border-[#2B1610]/20 bg-white px-3 py-2.5 text-sm text-[#2B1610] focus:outline-none focus:border-[#B8792F]"
-          />
-        </Field>
-        <Field label="Preferred departure time (optional)" icon={Clock}>
-          <input
-            type="time"
-            value={form.preferredDepartureTime}
-            onChange={(e) => update({ preferredDepartureTime: e.target.value })}
-            className="w-full border border-[#2B1610]/20 bg-white px-3 py-2.5 text-sm text-[#2B1610] focus:outline-none focus:border-[#B8792F]"
-          />
-        </Field>
-      </div>
+      {(rules.preferredArrivalTime !== 'hidden' || rules.preferredDepartureTime !== 'hidden') && (
+        <div className={`grid grid-cols-1 ${rules.preferredArrivalTime !== 'hidden' && rules.preferredDepartureTime !== 'hidden' ? 'sm:grid-cols-2' : ''} gap-4`}>
+          {rules.preferredArrivalTime !== 'hidden' && (
+            <Field label={`Preferred arrival time ${rules.preferredArrivalTime === 'required' ? '*' : '(optional)'}`} icon={Clock}>
+              <input
+                type="time"
+                value={form.preferredArrivalTime}
+                onChange={(e) => update({ preferredArrivalTime: e.target.value })}
+                className="w-full border border-[#2B1610]/20 bg-white px-3 py-2.5 text-sm text-[#2B1610] focus:outline-none focus:border-[#B8792F]"
+              />
+            </Field>
+          )}
+          {rules.preferredDepartureTime !== 'hidden' && (
+            <Field label={`Preferred departure time ${rules.preferredDepartureTime === 'required' ? '*' : '(optional)'}`} icon={Clock}>
+              <input
+                type="time"
+                value={form.preferredDepartureTime}
+                onChange={(e) => update({ preferredDepartureTime: e.target.value })}
+                className="w-full border border-[#2B1610]/20 bg-white px-3 py-2.5 text-sm text-[#2B1610] focus:outline-none focus:border-[#B8792F]"
+              />
+            </Field>
+          )}
+        </div>
+      )}
 
       <button
         type="submit"

@@ -31,7 +31,13 @@ import { fmtDate } from '../lib/datetime';
  */
 export default function ReceptionPortal() {
   const { user, logout, apiBaseUrl, token, socket, settings } = useAuth();
-  const [tab, setTab] = useState('board');
+  const [tab, setTab] = useState(() => {
+    try { return sessionStorage.getItem('baps_reception_tab') || 'board'; } catch { return 'board'; }
+  });
+  useEffect(() => {
+    try { sessionStorage.setItem('baps_reception_tab', tab); } catch { /* ignore */ }
+  }, [tab]);
+  const [quickBookingOpen, setQuickBookingOpen] = useState(false);
   const [floors, setFloors] = useState([]);
   const [roomTypes, setRoomTypes] = useState([]);
   const [awaitingCheckin, setAwaitingCheckin] = useState([]);
@@ -252,6 +258,19 @@ export default function ReceptionPortal() {
     };
   }, [socket, loadBoard, loadAwaitingCheckin, loadPendingApproval, loadUpcoming, loadLuggage, playNotifSound]);
 
+  // Lightweight 30s fallback refresh so mobile/tablet browsers stay updated
+  // even if a WebSocket briefly sleeps.
+  useEffect(() => {
+    const id = setInterval(() => {
+      loadBoard();
+      loadAwaitingCheckin();
+      loadPendingApproval();
+      loadUpcoming();
+      loadDashStats();
+    }, 30000);
+    return () => clearInterval(id);
+  }, [loadBoard, loadAwaitingCheckin, loadPendingApproval, loadUpcoming, loadDashStats]);
+
   const setRoomStatus = async (roomId, status) => {
     await fetch(`${apiBaseUrl}/rooms/${roomId}/status`, {
       method: 'POST',
@@ -419,6 +438,12 @@ export default function ReceptionPortal() {
           <p className="text-xs text-[#2B1610]/40 truncate">Signed in as {user?.name}</p>
         </div>
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <button
+            onClick={() => setQuickBookingOpen(true)}
+            className="flex items-center gap-1.5 bg-[#2B1610] text-[#F8F4EC] px-3 py-1.5 text-xs sm:text-sm hover:bg-[#3d2118]"
+          >
+            <Plus className="w-3.5 h-3.5" /> Booking
+          </button>
           {/* Notification bell */}
           <div className="relative">
             <button
@@ -688,13 +713,13 @@ export default function ReceptionPortal() {
         />
       )}
 
-      {quickCheckinRoom && (
+      {(quickCheckinRoom || quickBookingOpen) && (
         <NewWalkInModal
           roomTypes={roomTypes}
           apiBaseUrl={apiBaseUrl}
           token={token}
           initialRoom={quickCheckinRoom}
-          onCancel={() => setQuickCheckinRoom(null)}
+          onCancel={() => { setQuickCheckinRoom(null); setQuickBookingOpen(false); }}
           onCreate={async (payload) => {
             const res = await fetch(`${apiBaseUrl}/bookings/walkin`, {
               method: 'POST',
@@ -706,6 +731,7 @@ export default function ReceptionPortal() {
               throw new Error(body.message || 'Could not check in guest. Please check the fields and try again.');
             }
             setQuickCheckinRoom(null);
+            setQuickBookingOpen(false);
             loadBoard();
             loadAwaitingCheckin();
             loadUpcoming();
@@ -797,6 +823,14 @@ export default function ReceptionPortal() {
           }}
         />
       )}
+      {/* Sticky quick-booking button always accessible at bottom-right */}
+      <button
+        onClick={() => setQuickBookingOpen(true)}
+        className="fixed bottom-5 right-5 z-40 flex items-center gap-1.5 bg-[#2B1610] text-[#F8F4EC] px-4 py-2.5 text-sm shadow-lg hover:bg-[#3d2118] rounded-full"
+        title="Quick New Booking"
+      >
+        <Plus className="w-4 h-4 text-[#E3B368]" /> New Booking
+      </button>
     </div>
   );
 }
@@ -1727,6 +1761,10 @@ function CheckinModal({ booking, apiBaseUrl, token, onClose, onConfirm }) {
   const [attachingId, setAttachingId] = useState(false);
   const [idError, setIdError] = useState('');
   const needed = booking.num_rooms ?? 1;
+  const balance = Math.max(0, Number(booking.final_amount || 0) - Number(booking.amount_paid || 0));
+  const [collectCash, setCollectCash] = useState(() => booking.billing_tier !== 'foc' && balance > 0);
+  const [payAmount, setPayAmount] = useState(() => (balance > 0 ? String(balance) : ''));
+  const [payMethod, setPayMethod] = useState('cash');
 
   useEffect(() => {
     fetchArray(`${apiBaseUrl}/rooms/available?roomTypeId=${booking.room_type_id}`, {
@@ -1780,6 +1818,15 @@ function CheckinModal({ booking, apiBaseUrl, token, onClose, onConfirm }) {
     if (selectedRoomIds.length !== needed) return;
     setConfirming(true);
     await onConfirm(booking.id, selectedRoomIds);
+    if (collectCash && Number(payAmount) > 0) {
+      try {
+        await fetch(`${apiBaseUrl}/bookings/${booking.id}/pay`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ amount: Number(payAmount), method: payMethod, note: 'Collected at check-in' }),
+        });
+      } catch { /* non-fatal */ }
+    }
     setConfirming(false);
   };
 
@@ -1869,6 +1916,41 @@ function CheckinModal({ booking, apiBaseUrl, token, onClose, onConfirm }) {
                 </label>
               );
             })}
+          </div>
+        )}
+
+        {booking.billing_tier !== 'foc' && balance > 0 && (
+          <div className="border border-[#4A6D5C]/30 bg-[#4A6D5C]/5 p-3 mb-4 space-y-2">
+            <label className="flex items-center gap-2 text-xs font-medium text-[#2B1610] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={collectCash}
+                onChange={(e) => setCollectCash(e.target.checked)}
+                className="accent-[#4A6D5C]"
+              />
+              Collect payment now (Balance: ₹{balance.toLocaleString('en-IN')})
+            </label>
+            {collectCash && (
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="number"
+                  min={1}
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                  className="border border-[#2B1610]/20 bg-white px-2.5 py-1.5 text-xs"
+                  placeholder="Amount ₹"
+                />
+                <select
+                  value={payMethod}
+                  onChange={(e) => setPayMethod(e.target.value)}
+                  className="border border-[#2B1610]/20 bg-white px-2 py-1.5 text-xs"
+                >
+                  <option value="cash">Cash</option>
+                  <option value="upi">UPI</option>
+                  <option value="card">Card</option>
+                </select>
+              </div>
+            )}
           </div>
         )}
 

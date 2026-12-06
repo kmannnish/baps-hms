@@ -93,10 +93,34 @@ export default function FloorBoard({ floors = [], onSelectRoom }) {
 
   // Counts scope to whatever is on screen: the whole building in the All view,
   // otherwise just the selected floor.
-  const counts = useMemo(
-    () => countRooms(isAll ? floors.flatMap((f) => f.rooms || []) : activeFloor?.rooms || []),
+  const scopedRooms = useMemo(
+    () => (isAll ? floors.flatMap((f) => f.rooms || []) : activeFloor?.rooms || []),
     [isAll, floors, activeFloor]
   );
+
+  const counts = useMemo(() => countRooms(scopedRooms), [scopedRooms]);
+
+  // Availability grouped by Room Type so Reception can see free rooms per type at a glance.
+  const byRoomType = useMemo(() => {
+    const map = new Map();
+    scopedRooms.forEach((r) => {
+      const name = r.roomType || 'Other';
+      if (!map.has(name)) {
+        map.set(name, { name, total: 0, ready: 0, occupied: 0, isShared: !!r.isShared, freeBeds: 0 });
+      }
+      const g = map.get(name);
+      g.total += 1;
+      if (r.status === 'occupied') {
+        g.occupied += 1;
+      } else if (r.status !== 'maintenance') {
+        g.ready += 1;
+        if (r.isShared) {
+          g.freeBeds += Math.max(0, (r.bedCount || 1) - (r.occupiedCount || 0));
+        }
+      }
+    });
+    return [...map.values()];
+  }, [scopedRooms]);
 
   return (
     <div className="bg-[#F8F4EC]">
@@ -133,7 +157,7 @@ export default function FloorBoard({ floors = [], onSelectRoom }) {
       </div>
 
       {/* Status legend / counts (scoped to the current view) */}
-      <div className="flex flex-wrap gap-4 mb-5 text-xs text-[#2B1610]/60">
+      <div className="flex flex-wrap gap-4 mb-3 text-xs text-[#2B1610]/60">
         {Object.entries(STATUS_STYLES).filter(([key]) => key !== 'in_transit').map(([key, s]) => (
           <div key={key} className="flex items-center gap-1.5">
             <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: s.bg }} />
@@ -141,6 +165,26 @@ export default function FloorBoard({ floors = [], onSelectRoom }) {
           </div>
         ))}
       </div>
+
+      {/* Availability by Room Type */}
+      {byRoomType.length > 0 && (
+        <div className="flex flex-wrap gap-2 mb-5">
+          {byRoomType.map((rt) => (
+            <div
+              key={rt.name}
+              className="border border-[#2B1610]/10 bg-white/60 px-2.5 py-1 text-xs text-[#2B1610]/80 flex items-center gap-1.5"
+            >
+              <span className="font-medium text-[#2B1610]">{rt.name}:</span>
+              <span className={rt.ready > 0 ? 'text-[#4A6D5C] font-medium' : 'text-[#8C3B3B] font-medium'}>
+                {rt.ready}/{rt.total} ready
+              </span>
+              {rt.isShared && rt.freeBeds > 0 && (
+                <span className="text-[11px] text-[#2B1610]/50">({rt.freeBeds} beds free)</span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Rooms — every floor stacked in the All view, otherwise just the active floor */}
       {isAll ? (

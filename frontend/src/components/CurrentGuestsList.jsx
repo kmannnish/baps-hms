@@ -26,7 +26,11 @@ export default function CurrentGuestsList({ floors = [], onViewId, onBulkCheckou
     const rows = [];
     floors.forEach((f) => {
       (f.rooms || []).forEach((r) => {
-        if (r.status === 'occupied' && r.bookingId) {
+        if (r.activeGuests && r.activeGuests.length > 0) {
+          r.activeGuests.forEach((g) => {
+            rows.push({ ...r, ...g, floorName: f.name });
+          });
+        } else if (r.status === 'occupied' && r.bookingId) {
           rows.push({ ...r, floorName: f.name });
         }
       });

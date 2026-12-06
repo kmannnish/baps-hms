@@ -89,6 +89,11 @@ module.exports = function (io) {
           if (!roomObj.bookingId) {
             Object.assign(roomObj, guestEntry);
           }
+          // Self-heal rooms that have active checked-in guests but were left 'ready'
+          if (!roomObj.isShared && roomObj.status === 'ready') {
+            roomObj.status = 'occupied';
+            pool.query(`UPDATE rooms SET status = 'occupied' WHERE id = $1`, [roomObj.id]).catch(() => {});
+          }
         }
       }
     }

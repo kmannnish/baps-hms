@@ -44,16 +44,14 @@ function yymmdd(date) {
  * codes with that prefix. Idempotent to read; the UNIQUE index guards the
  * (vanishingly unlikely, at 5–20 bookings/day) same-millisecond race.
  */
-async function makeBookingCode(pool, origin, date) {
-  const org = resolveOrigin(origin);
-  const day = yymmdd(date);
-  const prefix = `BAPS-${org}-${day}-`;
+async function makeBookingCode(pool) {
   const { rows } = await pool.query(
-    `SELECT COUNT(*)::int AS n FROM bookings WHERE booking_code LIKE $1`,
-    [`${prefix}%`]
+    `SELECT COALESCE(MAX(SUBSTRING(booking_code FROM '^JPU([0-9]+)$')::int), 0) AS max_n
+     FROM bookings
+     WHERE booking_code ~ '^JPU[0-9]+$'`
   );
-  const serial = (rows[0]?.n ?? 0) + 1;
-  return `${prefix}${String(serial).padStart(2, '0')}`;
+  const serial = (rows[0]?.max_n ?? 0) + 1;
+  return `JPU${String(serial).padStart(4, '0')}`;
 }
 
 module.exports = { makeBookingCode, resolveOrigin };
