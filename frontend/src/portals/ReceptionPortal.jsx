@@ -32,7 +32,10 @@ import { fmtDate } from '../lib/datetime';
 export default function ReceptionPortal() {
   const { user, logout, apiBaseUrl, token, socket, settings } = useAuth();
   const [tab, setTab] = useState(() => {
-    try { return sessionStorage.getItem('baps_reception_tab') || 'board'; } catch { return 'board'; }
+    try {
+      const saved = sessionStorage.getItem('baps_reception_tab') || 'board';
+      return saved === 'checkins' || saved === 'walkins' ? 'bookings' : saved;
+    } catch { return 'board'; }
   });
   useEffect(() => {
     try { sessionStorage.setItem('baps_reception_tab', tab); } catch { /* ignore */ }
@@ -499,14 +502,13 @@ export default function ReceptionPortal() {
           <TabButton active={tab === 'board'} onClick={() => setTab('board')} icon={DoorOpen}>
             Floor board
           </TabButton>
-          <TabButton active={tab === 'checkins'} onClick={() => setTab('checkins')} icon={CheckInIcon}>
-            Check-ins
-            {awaitingCheckin.length > 0 && (
-              <span className="bg-[#8C3B3B] text-[#F8F4EC] text-[10px] px-1.5 py-0.5 rounded-full">{awaitingCheckin.length}</span>
+          <TabButton active={tab === 'bookings'} onClick={() => setTab('bookings')} icon={ClipboardList}>
+            Bookings
+            {(awaitingCheckin.length + pendingApproval.length) > 0 && (
+              <span className="bg-[#8C3B3B] text-[#F8F4EC] text-[10px] px-1.5 py-0.5 rounded-full">
+                {awaitingCheckin.length + pendingApproval.length}
+              </span>
             )}
-          </TabButton>
-          <TabButton active={tab === 'walkins'} onClick={() => setTab('walkins')} icon={ClipboardList}>
-            Booking
           </TabButton>
           <TabButton active={tab === 'luggage'} onClick={() => setTab('luggage')} icon={Briefcase}>
             Luggage
@@ -536,9 +538,24 @@ export default function ReceptionPortal() {
             </>
           )}
 
-          {tab === 'checkins' && (
+          {tab === 'bookings' && (
             <div className="space-y-8">
-              {/* Awaiting approval — pending a decision; view-only here */}
+              <WalkInBookingPanel
+                hidePendingList
+                apiBaseUrl={apiBaseUrl}
+                token={token}
+                roomTypes={roomTypes}
+                socket={socket}
+                onBookingCreated={() => {
+                  loadBoard();
+                  loadPendingApproval();
+                  loadAwaitingCheckin();
+                  loadUpcoming();
+                  loadDashStats();
+                }}
+              />
+
+              {/* Awaiting approval — pending a decision */}
               <section>
                 <div className="flex items-center gap-2 mb-3">
                   <h3 className="font-serif text-lg text-[#2B1610]">Awaiting approval</h3>
@@ -574,11 +591,6 @@ export default function ReceptionPortal() {
                         />
                       );
                     })}
-                    <p className="text-xs text-[#2B1610]/40 pt-1">
-                      Record a walk-in's phone/WhatsApp decision in the{' '}
-                      <button onClick={() => setTab('walkins')} className="text-[#B8792F] hover:underline">Booking</button>{' '}
-                      tab. Online requests are approved by Swami Ji.
-                    </p>
                   </div>
                 )}
               </section>
@@ -643,23 +655,6 @@ export default function ReceptionPortal() {
                   </div>
                 )}
               </section>
-            </div>
-          )}
-
-          {tab === 'walkins' && (
-            <div>
-              <WalkInBookingPanel
-                apiBaseUrl={apiBaseUrl}
-                token={token}
-                roomTypes={roomTypes}
-                socket={socket}
-                onBookingCreated={() => {
-                  loadBoard();
-                  loadAwaitingCheckin();
-                  loadUpcoming();
-                  loadDashStats();
-                }}
-              />
             </div>
           )}
 

@@ -44,7 +44,7 @@ const DEFAULT_BOOKING_WA_TEMPLATE = `:*BAPS JAIPUR UTARA BOOKING* 🇦🇹
 11.AC Room - Rs 2100 /- Per day
 Non AC Room - Rs 1600 /- Per day`;
 
-export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socket, onBookingCreated }) {
+export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socket, onBookingCreated, hidePendingList = false }) {
   const [waTemplate, setWaTemplate] = useState(DEFAULT_BOOKING_WA_TEMPLATE);
   const [copiedTpl, setCopiedTpl] = useState(false);
 
@@ -193,36 +193,38 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
         </div>
       )}
 
-      {pending.length === 0 ? (
-        <p className="text-sm text-[#2B1610]/40">No pending bookings.</p>
-      ) : (
-        <div className="space-y-3">
-          {pending.map((booking) => (
-            <div key={booking.id} className="border border-[#2B1610]/10 bg-white/40 p-4 flex items-center justify-between gap-4">
-              <div>
-                <p className="font-serif text-[#2B1610]">{booking.guest_name}</p>
-                <p className="text-xs text-[#2B1610]/50">
-                  {booking.mobile} · {booking.checkin_date?.slice(0, 10)} → {booking.checkout_date?.slice(0, 10)}
-                  {booking.num_rooms > 1 ? ` · ${booking.num_rooms} rooms` : ''}
-                </p>
+      {!hidePendingList && (
+        pending.length === 0 ? (
+          <p className="text-sm text-[#2B1610]/40">No pending bookings.</p>
+        ) : (
+          <div className="space-y-3">
+            {pending.map((booking) => (
+              <div key={booking.id} className="border border-[#2B1610]/10 bg-white/40 p-4 flex items-center justify-between gap-4">
+                <div>
+                  <p className="font-serif text-[#2B1610]">{booking.guest_name}</p>
+                  <p className="text-xs text-[#2B1610]/50">
+                    {booking.mobile} · {booking.checkin_date?.slice(0, 10)} → {booking.checkout_date?.slice(0, 10)}
+                    {booking.num_rooms > 1 ? ` · ${booking.num_rooms} rooms` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => setViewingBookingId(booking.id)}
+                    className="flex items-center gap-1.5 border border-[#2B1610]/20 text-[#2B1610]/80 px-3 py-2 text-sm hover:border-[#2B1610]/40"
+                  >
+                    <Eye className="w-3.5 h-3.5" /> View ID
+                  </button>
+                  <button
+                    onClick={() => setDecidingBooking(booking)}
+                    className="flex items-center gap-1.5 border border-[#B8792F] text-[#B8792F] px-3 py-2 text-sm hover:bg-[#B8792F]/10"
+                  >
+                    <Phone className="w-3.5 h-3.5" /> Record decision
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => setViewingBookingId(booking.id)}
-                  className="flex items-center gap-1.5 border border-[#2B1610]/20 text-[#2B1610]/80 px-3 py-2 text-sm hover:border-[#2B1610]/40"
-                >
-                  <Eye className="w-3.5 h-3.5" /> View ID
-                </button>
-                <button
-                  onClick={() => setDecidingBooking(booking)}
-                  className="flex items-center gap-1.5 border border-[#B8792F] text-[#B8792F] px-3 py-2 text-sm hover:bg-[#B8792F]/10"
-                >
-                  <Phone className="w-3.5 h-3.5" /> Record decision
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )
       )}
 
       {recentAddonBill && (
