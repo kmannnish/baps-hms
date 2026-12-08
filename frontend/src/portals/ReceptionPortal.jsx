@@ -58,6 +58,7 @@ export default function ReceptionPortal() {
   const [selectedRoom, setSelectedRoom] = useState(null);
   const [quickCheckinRoom, setQuickCheckinRoom] = useState(null);
   const [checkinBooking, setCheckinBooking] = useState(null);
+  const [preferredRoomId, setPreferredRoomId] = useState(null);
   const [editingBooking, setEditingBooking] = useState(null);
   const [viewingBookingId, setViewingBookingId] = useState(null);
   const [decidingBooking, setDecidingBooking] = useState(null);
@@ -387,6 +388,7 @@ export default function ReceptionPortal() {
       body: JSON.stringify({ roomIds }),
     });
     setCheckinBooking(null);
+    setPreferredRoomId(null);
     loadAwaitingCheckin();
     loadBoard();
   };
@@ -757,10 +759,16 @@ export default function ReceptionPortal() {
         <RoomActionModal
           room={selectedRoom}
           floors={floors}
+          awaitingCheckin={awaitingCheckin}
           t={t}
           onClose={() => setSelectedRoom(null)}
           onViewId={(id) => { setSelectedRoom(null); setViewingBookingId(id); }}
           onQuickCheckin={(room) => { setSelectedRoom(null); setQuickCheckinRoom(room); }}
+          onAssignBooking={(booking, room) => {
+            setSelectedRoom(null);
+            setPreferredRoomId(room.id);
+            setCheckinBooking(booking);
+          }}
           onSetStatus={setRoomStatus}
           onCheckout={checkoutRoom}
           onRecordPayment={recordPayment}
@@ -808,9 +816,10 @@ export default function ReceptionPortal() {
       {checkinBooking && (
         <CheckinModal
           booking={checkinBooking}
+          preferredRoomId={preferredRoomId}
           apiBaseUrl={apiBaseUrl}
           token={token}
-          onClose={() => setCheckinBooking(null)}
+          onClose={() => { setCheckinBooking(null); setPreferredRoomId(null); }}
           onConfirm={completeCheckin}
         />
       )}
@@ -1010,7 +1019,7 @@ function TabButton({ active, onClick, icon: Icon, children }) {
 // rooms get simple status-toggle actions; occupied rooms get the
 // guest's billing summary plus checkout + payment editing.
 // ---------------------------------------------------------------------------
-function RoomActionModal({ room, floors = [], t = RECEPTION_STRINGS.en, onClose, onViewId, onQuickCheckin, onSetStatus, onCheckout, onRecordPayment, onEditBilling, onCheckoutCharges, onExtendStay, onRoomChanged, onIssueLuggage, chargeRates, apiBaseUrl, token }) {
+function RoomActionModal({ room, floors = [], awaitingCheckin = [], t = RECEPTION_STRINGS.en, onClose, onViewId, onQuickCheckin, onAssignBooking, onSetStatus, onCheckout, onRecordPayment, onEditBilling, onCheckoutCharges, onExtendStay, onRoomChanged, onIssueLuggage, chargeRates, apiBaseUrl, token }) {
   const activeGuests = Array.isArray(room.activeGuests) && room.activeGuests.length > 0
     ? room.activeGuests
     : (room.bookingId ? [room] : []);
@@ -1829,21 +1838,69 @@ function RoomActionModal({ room, floors = [], t = RECEPTION_STRINGS.en, onClose,
     { status: 'maintenance', label: 'Mark under maintenance' },
   ];
 
+  const isReady = room.status === 'ready' || room.status === 'in_transit';
+  const roomTypeLower = String(room.roomType || '').trim().toLowerCase();
+  const isSameRoomType = (b) => (
+    (room.roomTypeId && b.room_type_id === room.roomTypeId)
+    || (roomTypeLower && String(b.room_type_name || '').trim().toLowerCase() === roomTypeLower)
+  );
+  const matchingAwaiting = isReady ? awaitingCheckin.filter(isSameRoomType) : [];
+  const otherAwaiting = isReady ? awaitingCheckin.filter((b) => !isSameRoomType(b)) : [];
+
   return (
     <div className="fixed inset-0 bg-[#2B1610]/60 flex items-center justify-center p-4 z-50">
-      <div className="bg-[#F8F4EC] max-w-xs w-full p-6 relative">
+      <div className="bg-[#F8F4EC] max-w-sm w-full p-6 relative max-h-[90vh] overflow-y-auto">
         <button onClick={onClose} className="absolute top-4 right-4 text-[#2B1610]/40 hover:text-[#2B1610]">
           <X className="w-5 h-5" />
         </button>
         <h3 className="font-serif text-lg text-[#2B1610] mb-1">Room {room.roomNumber}</h3>
-        <p className="text-xs text-[#2B1610]/50 mb-5">{room.roomType}</p>
+        <p className="text-xs text-[#2B1610]/50 mb-4">{room.roomType}</p>
+
+        {isReady && awaitingCheckin.length > 0 && onAssignBooking && (
+          <div className="mb-4 border border-[#2B1610]/15 bg-white/70 p-3">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[11px] uppercase tracking-wider text-[#2B1610]/60 font-medium">
+                Awaiting check-in ({awaitingCheckin.length})
+              </span>
+              {matchingAwaiting.length > 0 && (
+                <span className="text-[10px] bg-[#4A6D5C]/15 text-[#4A6D5C] px-1.5 py-0.5">
+                  {matchingAwaiting.length} {room.roomType}
+                </span>
+              )}
+            </div>
+            <div className="space-y-2 max-h-48 overflow-y-auto">
+              {[...matchingAwaiting, ...otherAwaiting].map((b) => {
+                const matches = isSameRoomType(b);
+                const pax = (b.pax_men || 0) + (b.pax_women || 0) + (b.pax_children || 0);
+                return (
+                  <div key={b.id} className="flex items-center justify-between gap-2 border-t border-[#2B1610]/10 pt-2 first:border-t-0 first:pt-0">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[#2B1610] truncate">{b.guest_name}</p>
+                      <p className="text-[11px] text-[#2B1610]/55 truncate">
+                        {b.room_type_name}{b.num_rooms > 1 ? ` ×${b.num_rooms}` : ''} · {pax} pax · {fmtDate(b.checkin_date)}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => onAssignBooking(b, room)}
+                      className={`shrink-0 px-2.5 py-1.5 text-[11px] text-white hover:opacity-90 ${matches ? 'bg-[#4A6D5C]' : 'bg-[#2B1610]/70'}`}
+                      title={matches ? `Assign Room ${room.roomNumber}` : `Check in (${b.room_type_name})`}
+                    >
+                      {matches ? `Assign ${room.roomNumber}` : 'Check in'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <div className="space-y-2">
-          {(room.status === 'ready' || room.status === 'in_transit') && onQuickCheckin && (
+          {isReady && onQuickCheckin && (
             <button
               onClick={() => onQuickCheckin(room)}
               className="w-full flex items-center justify-center gap-2 bg-[#4A6D5C] text-white px-3 py-2.5 text-sm hover:opacity-90 mb-2"
             >
-              <CheckInIcon className="w-4 h-4" /> Check in guest to Room {room.roomNumber}
+              <CheckInIcon className="w-4 h-4" /> New walk-in to Room {room.roomNumber}
             </button>
           )}
           {options.map((opt) => (
@@ -2001,7 +2058,7 @@ function LuggagePanel({ luggage, onIssue, onCollect }) {
 // Lists rooms of the booking's room type currently 'ready' and lets
 // Reception pick exactly which one the guest goes into.
 // ---------------------------------------------------------------------------
-function CheckinModal({ booking, apiBaseUrl, token, onClose, onConfirm }) {
+function CheckinModal({ booking, preferredRoomId = null, apiBaseUrl, token, onClose, onConfirm }) {
   const [availableRooms, setAvailableRooms] = useState([]);
   const [selectedRoomIds, setSelectedRoomIds] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -2020,11 +2077,12 @@ function CheckinModal({ booking, apiBaseUrl, token, onClose, onConfirm }) {
       headers: { Authorization: `Bearer ${token}` },
     }).then((rooms) => {
       setAvailableRooms(rooms);
-      // Pre-select the first room only for single-room bookings; multi-room is deliberate.
-      setSelectedRoomIds(needed === 1 && rooms[0] ? [rooms[0].id] : []);
+      // Pre-select the clicked room from the Floor board if it matches, else the first room for 1-room bookings.
+      const preferred = preferredRoomId && rooms.some((r) => r.id === preferredRoomId) ? preferredRoomId : null;
+      setSelectedRoomIds(preferred ? [preferred] : (needed === 1 && rooms[0] ? [rooms[0].id] : []));
       setLoading(false);
     });
-  }, [apiBaseUrl, token, booking.room_type_id, needed]);
+  }, [apiBaseUrl, token, booking.room_type_id, needed, preferredRoomId]);
 
   // Persist a captured ID photo to this booking. Online guests arrive without
   // an ID (none is collected on the public cloud form), so Reception records it
