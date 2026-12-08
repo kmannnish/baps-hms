@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { LogOut, X, DoorOpen, ClipboardList, LogIn as CheckInIcon, IndianRupee, Users, History, Eye, Printer, MessageCircle, Bell, CalendarDays, Plus, Trash2, Clock, Briefcase, CheckCircle2, Soup, Pencil, ArrowLeftRight } from 'lucide-react';
+import { LogOut, X, DoorOpen, ClipboardList, LogIn as CheckInIcon, IndianRupee, Users, History, Eye, Printer, MessageCircle, Bell, CalendarDays, Plus, Trash2, Clock, Briefcase, CheckCircle2, Soup, Pencil, ArrowLeftRight, Phone } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import FloorBoard from '../components/FloorBoard';
 import DashboardStatsStrip from '../components/DashboardStatsStrip';
@@ -924,6 +924,19 @@ function CheckinListRow({ booking: b, badge = null, onViewId, onDecide, confirma
         {b.mobile && <p className="text-xs text-[#2B1610]/40">{b.mobile}</p>}
       </div>
       <div className="flex items-center gap-2 flex-wrap shrink-0">
+        {b.mobile && (() => {
+          const digits = String(b.mobile).replace(/\D/g, '');
+          const tel = digits.length === 10 ? `+91${digits}` : `+${digits}`;
+          return (
+            <a
+              href={`tel:${tel}`}
+              className="min-h-[40px] flex items-center gap-1.5 border border-[#4A6D5C]/40 text-[#4A6D5C] px-3 py-2 text-sm hover:bg-[#4A6D5C]/10"
+              title={`Call ${b.mobile}`}
+            >
+              <Phone className="w-4 h-4" /> Call
+            </a>
+          );
+        })()}
         {onViewId && (
           <button
             onClick={onViewId}

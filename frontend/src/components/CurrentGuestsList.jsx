@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Users, Eye, LogOut, Settings2, Check } from 'lucide-react';
+import { Users, Eye, LogOut, Settings2, Check, Phone } from 'lucide-react';
 import { fmtDate } from '../lib/datetime';
 
 /**
@@ -151,6 +151,19 @@ export default function CurrentGuestsList({ floors = [], onViewId, onBulkCheckou
                         <span className={`text-xs uppercase tracking-wide ${color}`}>{ps}</span>
                       </td>
                       <td className="py-2.5 text-right whitespace-nowrap">
+                        {r.mobile && (() => {
+                          const digits = String(r.mobile).replace(/\D/g, '');
+                          const tel = digits.length === 10 ? `+91${digits}` : `+${digits}`;
+                          return (
+                            <a
+                              href={`tel:${tel}`}
+                              className="inline-flex items-center gap-1 border border-[#4A6D5C]/40 px-2.5 py-1.5 text-xs text-[#4A6D5C] hover:bg-[#4A6D5C]/10 mr-1.5"
+                              title={`Call ${r.mobile}`}
+                            >
+                              <Phone className="w-3.5 h-3.5" /> Call
+                            </a>
+                          );
+                        })()}
                         {onManage && (
                           <button
                             onClick={() => onManage(r)}
