@@ -485,7 +485,7 @@ module.exports = function (io) {
        FROM bookings b
        JOIN room_types rt ON rt.id = b.room_type_id
        LEFT JOIN users u ON u.id = b.approved_by
-       WHERE b.status IN ('pending', 'modified') AND b.checkout_date >= CURRENT_DATE
+       WHERE b.status IN ('pending', 'modified') AND b.checkout_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
          AND ($1::text IS NULL OR b.channel = $1)
        ORDER BY b.created_at ASC`,
       [channel ?? null]
@@ -501,7 +501,7 @@ module.exports = function (io) {
        FROM bookings b
        JOIN room_types rt ON rt.id = b.room_type_id
        LEFT JOIN users u ON u.id = b.approved_by
-       WHERE b.status = 'approved' AND b.checkout_date >= CURRENT_DATE
+       WHERE b.status = 'approved' AND b.checkout_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
        ORDER BY b.created_at ASC`
     );
     res.json(rows);
@@ -513,7 +513,7 @@ module.exports = function (io) {
       `SELECT b.*, rt.name AS room_type_name
        FROM bookings b
        JOIN room_types rt ON rt.id = b.room_type_id
-       WHERE b.status = 'approved' AND b.room_id IS NULL AND b.checkin_date <= CURRENT_DATE
+       WHERE b.status = 'approved' AND b.room_id IS NULL AND b.checkin_date <= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
        ORDER BY b.checkin_date ASC`
     );
     res.json(rows);
