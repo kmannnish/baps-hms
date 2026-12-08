@@ -782,7 +782,7 @@ export default function ReceptionPortal() {
           token={token}
           initialRoom={quickCheckinRoom}
           onCancel={() => { setQuickCheckinRoom(null); setQuickBookingOpen(false); }}
-          onCreate={async (payload) => {
+          onCreate={async (payload, opts = {}) => {
             const res = await fetch(`${apiBaseUrl}/bookings/walkin`, {
               method: 'POST',
               headers: authHeaders,
@@ -792,12 +792,15 @@ export default function ReceptionPortal() {
               const body = await res.json().catch(() => ({}));
               throw new Error(body.message || 'Could not check in guest. Please check the fields and try again.');
             }
-            setQuickCheckinRoom(null);
-            setQuickBookingOpen(false);
-            loadBoard();
-            loadAwaitingCheckin();
-            loadUpcoming();
-            loadDashStats();
+            if (!opts?.keepOpen) {
+              setQuickCheckinRoom(null);
+              setQuickBookingOpen(false);
+              loadBoard();
+              loadPendingApproval();
+              loadAwaitingCheckin();
+              loadUpcoming();
+              loadDashStats();
+            }
           }}
         />
       )}

@@ -99,7 +99,7 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
     };
   }, [socket, loadPending]);
 
-  const createWalkIn = async (payload) => {
+  const createWalkIn = async (payload, opts = {}) => {
     const res = await fetch(`${apiBaseUrl}/bookings/walkin`, {
       method: 'POST',
       headers: authHeaders,
@@ -113,7 +113,9 @@ export default function WalkInBookingPanel({ apiBaseUrl, token, roomTypes, socke
       throw new Error(msg);
     }
     const created = await res.json();
-    setShowNewForm(false);
+    if (!opts?.keepOpen) {
+      setShowNewForm(false);
+    }
     setRecentBooking(created);
     loadPending();
     onBookingCreated?.(created);
@@ -400,6 +402,11 @@ export function NewWalkInModal({ roomTypes, apiBaseUrl, token, initialRoom = nul
   const [selectedAddons, setSelectedAddons] = useState({}); // addonId -> qty
 
   const [idMethod, setIdMethod] = useState('pc'); // 'pc' | 'qr'
+  const [groupMode, setGroupMode] = useState(false);
+  const [extraGuests, setExtraGuests] = useState([]); // up to 4 additional guests (5 total max)
+  const [groupLines, setGroupLines] = useState(() => [
+    { roomTypeId: roomTypes[0]?.id || '', numRooms: 1, paxMen: 2, paxWomen: 0, paxChildren: 0 },
+  ]);
   const [showWaPaste, setShowWaPaste] = useState(false);
   const [waRawText, setWaRawText] = useState('');
   const [waParseNote, setWaParseNote] = useState('');
@@ -510,7 +517,12 @@ export function NewWalkInModal({ roomTypes, apiBaseUrl, token, initialRoom = nul
   const nights = form.checkinDate && form.checkoutDate
     ? Math.max(1, Math.round((new Date(form.checkoutDate) - new Date(form.checkinDate)) / 86400000))
     : 1;
-  const baseRoomTotal = (Number(selectedRt?.base_price) || 0) * form.numRooms * nights;
+  const baseRoomTotal = groupMode
+    ? groupLines.reduce((sum, line) => {
+        const rt = (roomTypes || []).find((r) => String(r.id) === String(line.roomTypeId));
+        return sum + (Number(rt?.base_price) || 0) * Math.max(1, Number(line.numRooms) || 1) * nights;
+      }, 0)
+    : (Number(selectedRt?.base_price) || 0) * form.numRooms * nights;
   const afterDiscount = billingTier === 'foc'
     ? 0
     : billingTier === 'discount'
@@ -554,6 +566,12 @@ export function NewWalkInModal({ roomTypes, apiBaseUrl, token, initialRoom = nul
     if (fieldRules.santReferenceName === 'required' && !form.santReferenceName.trim()) return 'Sant reference name is required.';
     if (fieldRules.santReferenceMobile === 'required' && !form.santReferenceMobile.trim()) return 'Sant reference number is required.';
     if (fieldRules.idDocument === 'required' && !idDocumentUrl) return 'Government ID upload is required.';
+    if (groupMode) {
+      if (!groupLines.length || groupLines.some((l) => !l.roomTypeId)) {
+        return 'Select a room type for every group row.';
+      }
+      return null;
+    }
     if (!form.roomTypeId) return 'Please select a room type.';
     if (checkinNow && selectedRoomIds.length !== form.numRooms) {
       return `Please select ${form.numRooms} ready room${form.numRooms > 1 ? 's' : ''} for immediate check-in.`;
@@ -595,6 +613,39 @@ export function NewWalkInModal({ roomTypes, apiBaseUrl, token, initialRoom = nul
             amount: Number(a.price) * qty,
           };
         });
+      if (groupMode) {
+        const guestListNote = extraGuests
+          .filter((g) => g.name.trim() || g.mobile.trim())
+          .map((g, i) => `Guest ${i + 2}: ${g.name.trim() || '-'}${g.mobile.trim() ? ` (${g.mobile.trim()})` : ''}`)
+          .join(', ');
+        const combinedNote = [approvalNote.trim(), guestListNote ? `Group [${guestListNote}]` : '']
+          .filter(Boolean)
+          .join(' | ');
+        for (let i = 0; i < groupLines.length; i++) {
+          const line = groupLines[i];
+          await onCreate(
+            {
+              ...form,
+              roomTypeId: line.roomTypeId,
+              numRooms: Math.max(1, Number(line.numRooms) || 1),
+              paxMen: Math.max(0, Number(line.paxMen) || 0),
+              paxWomen: Math.max(0, Number(line.paxWomen) || 0),
+              paxChildren: Math.max(0, Number(line.paxChildren) || 0),
+              idDocumentUrl,
+              checkinNow: false,
+              autoApprove,
+              roomIds: [],
+              billingTier,
+              discountPercent,
+              approvalNote: combinedNote,
+              extraCharges: i === 0 ? extraCharges : [],
+              payment: null,
+            },
+            { keepOpen: i < groupLines.length - 1 }
+          );
+        }
+        return;
+      }
       await onCreate({
         ...form,
         idDocumentUrl,
@@ -619,13 +670,30 @@ export function NewWalkInModal({ roomTypes, apiBaseUrl, token, initialRoom = nul
   return (
     <div className="fixed inset-0 bg-[#2B1610]/60 flex items-center justify-center p-4 z-50">
       <div className="bg-[#F8F4EC] max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-3 gap-2">
           <h3 className="font-serif text-lg text-[#2B1610]">
-            {initialRoom ? `Check in to Room ${initialRoom.roomNumber}` : 'New booking'}
+            {initialRoom ? `Check in to Room ${initialRoom.roomNumber}` : groupMode ? 'Group / Multi-Type Booking' : 'New booking'}
           </h3>
-          <button type="button" onClick={onCancel} className="text-[#2B1610]/40 hover:text-[#2B1610]">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-3">
+            {!initialRoom && (
+              <label className="inline-flex items-center gap-1.5 text-xs font-medium bg-[#B8792F]/15 text-[#8A5414] px-2.5 py-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={groupMode}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setGroupMode(on);
+                    if (on) setCheckinNow(false);
+                  }}
+                  className="accent-[#B8792F]"
+                />
+                Group Booking
+              </label>
+            )}
+            <button type="button" onClick={onCancel} className="text-[#2B1610]/40 hover:text-[#2B1610]">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <div className="mb-3">
@@ -692,6 +760,48 @@ export function NewWalkInModal({ roomTypes, apiBaseUrl, token, initialRoom = nul
             />
           )}
         </div>
+
+        {groupMode && (
+          <div className="mb-3 border border-[#B8792F]/25 bg-white/60 p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs uppercase tracking-wide text-[#2B1610]/60 font-medium">
+                Additional Guests ({1 + extraGuests.length}/5)
+              </span>
+              {extraGuests.length < 4 && (
+                <button
+                  type="button"
+                  onClick={() => setExtraGuests((p) => [...p, { name: '', mobile: '' }])}
+                  className="text-xs text-[#B8792F] hover:underline flex items-center gap-1"
+                >
+                  <Plus className="w-3 h-3" /> Add guest
+                </button>
+              )}
+            </div>
+            {extraGuests.map((g, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                <input
+                  placeholder={`Guest ${idx + 2} name`}
+                  value={g.name}
+                  onChange={(e) => setExtraGuests((p) => p.map((x, i) => i === idx ? { ...x, name: e.target.value } : x))}
+                  className="col-span-6 border border-[#2B1610]/20 bg-white px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  placeholder="Mobile"
+                  value={g.mobile}
+                  onChange={(e) => setExtraGuests((p) => p.map((x, i) => i === idx ? { ...x, mobile: e.target.value } : x))}
+                  className="col-span-5 border border-[#2B1610]/20 bg-white px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => setExtraGuests((p) => p.filter((_, i) => i !== idx))}
+                  className="col-span-1 text-[#8C3B3B] text-xs text-center"
+                >
+                  <X className="w-3.5 h-3.5 mx-auto" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="mb-3">
           <label className="text-xs uppercase tracking-wide text-[#2B1610]/50 flex items-center gap-1.5 mb-1.5">
@@ -794,16 +904,79 @@ export function NewWalkInModal({ roomTypes, apiBaseUrl, token, initialRoom = nul
           />
         </div>
 
-        <div className="mb-3">
-          <label className="text-xs uppercase tracking-wide text-[#2B1610]/50 block mb-1.5">Room type</label>
-          <select
-            value={form.roomTypeId}
-            onChange={(e) => update({ roomTypeId: e.target.value })}
-            className="border border-[#2B1610]/20 bg-white px-3 py-2 text-sm w-full"
-          >
-            {roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.name}</option>)}
-          </select>
-        </div>
+        {!groupMode ? (
+          <div className="mb-3">
+            <label className="text-xs uppercase tracking-wide text-[#2B1610]/50 block mb-1.5">Room type</label>
+            <select
+              value={form.roomTypeId}
+              onChange={(e) => update({ roomTypeId: e.target.value })}
+              className="border border-[#2B1610]/20 bg-white px-3 py-2 text-sm w-full"
+            >
+              {roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.name}</option>)}
+            </select>
+          </div>
+        ) : (
+          <div className="mb-3 border border-[#2B1610]/15 bg-white/60 p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs uppercase tracking-wide text-[#2B1610]/60 font-medium">
+                Group Room Types ({groupLines.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setGroupLines((p) => [...p, { roomTypeId: roomTypes[0]?.id || '', numRooms: 1, paxMen: 1, paxWomen: 0, paxChildren: 0 }])}
+                className="text-xs text-[#4A6D5C] hover:underline flex items-center gap-1"
+              >
+                <Plus className="w-3 h-3" /> Add Room Type
+              </button>
+            </div>
+            {groupLines.map((line, idx) => (
+              <div key={idx} className="border border-[#2B1610]/10 bg-white p-2 space-y-2">
+                <div className="flex items-center gap-2">
+                  <select
+                    value={line.roomTypeId}
+                    onChange={(e) => setGroupLines((p) => p.map((x, i) => i === idx ? { ...x, roomTypeId: e.target.value } : x))}
+                    className="border border-[#2B1610]/20 bg-white px-2 py-1.5 text-xs flex-1"
+                  >
+                    {roomTypes.map((rt) => <option key={rt.id} value={rt.id}>{rt.name} (₹{Number(rt.base_price || 0)})</option>)}
+                  </select>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[10px] text-[#2B1610]/50">Qty</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={line.numRooms}
+                      onChange={(e) => setGroupLines((p) => p.map((x, i) => i === idx ? { ...x, numRooms: Math.max(1, Number(e.target.value)) } : x))}
+                      className="border border-[#2B1610]/20 bg-white px-2 py-1.5 text-xs w-14"
+                    />
+                  </div>
+                  {groupLines.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setGroupLines((p) => p.filter((_, i) => i !== idx))}
+                      className="text-[#8C3B3B] p-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[['paxMen', 'Men'], ['paxWomen', 'Women'], ['paxChildren', 'Children']].map(([k, lbl]) => (
+                    <div key={k} className="flex items-center gap-1">
+                      <span className="text-[10px] text-[#2B1610]/50 w-10">{lbl}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={line[k]}
+                        onChange={(e) => setGroupLines((p) => p.map((x, i) => i === idx ? { ...x, [k]: Math.max(0, Number(e.target.value)) } : x))}
+                        className="border border-[#2B1610]/20 bg-white px-2 py-1 text-xs w-full"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* 1-Step Check-in & Billing */}
         <div className="border border-[#4A6D5C]/30 bg-[#4A6D5C]/5 p-3.5 mb-4 space-y-3">
