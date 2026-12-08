@@ -16,6 +16,7 @@ import IdleScreensaver from '../components/IdleScreensaver';
 import { fetchArray, fetchObject } from '../lib/api';
 import { printReceipt, openWhatsAppReceipt } from '../lib/receipt';
 import { fmtDate } from '../lib/datetime';
+import { RECEPTION_STRINGS } from '../lib/receptionI18n';
 
 /**
  * ReceptionPortal
@@ -40,6 +41,14 @@ export default function ReceptionPortal() {
   useEffect(() => {
     try { sessionStorage.setItem('baps_reception_tab', tab); } catch { /* ignore */ }
   }, [tab]);
+  const [lang, setLang] = useState(() => {
+    try { return localStorage.getItem('baps_reception_lang') || 'en'; } catch { return 'en'; }
+  });
+  const switchLang = (next) => {
+    setLang(next);
+    try { localStorage.setItem('baps_reception_lang', next); } catch { /* ignore */ }
+  };
+  const t = RECEPTION_STRINGS[lang] || RECEPTION_STRINGS.en;
   const [quickBookingOpen, setQuickBookingOpen] = useState(false);
   const [floors, setFloors] = useState([]);
   const [roomTypes, setRoomTypes] = useState([]);
@@ -183,11 +192,12 @@ export default function ReceptionPortal() {
     const from = `${year}-${String(month + 1).padStart(2, '0')}-01`;
     const last = new Date(year, month + 1, 0).getDate();
     const to = `${year}-${String(month + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
-    // History powers the per-guest arrivals/departures popover; the calendar
+    const prevFrom = new Date(Date.UTC(year, month, 1 - 30)).toISOString().slice(0, 10);
+    // History powers the per-guest arrivals/staying/departures list; the calendar
     // endpoint powers the per-day "X of N rooms taken" occupancy summary.
     const [data, occ] = await Promise.all([
       fetchArray(
-        `${apiBaseUrl}/bookings/history?status=approved,checked_in&from=${from}&to=${to}`,
+        `${apiBaseUrl}/bookings/history?status=pending,approved,modified,checked_in&from=${prevFrom}&to=${to}`,
         { headers: authHeaders }
       ),
       fetchObject(
@@ -440,12 +450,26 @@ export default function ReceptionPortal() {
           <h1 className="font-serif text-lg sm:text-xl text-[#2B1610]">Reception</h1>
           <p className="text-xs text-[#2B1610]/40 truncate">Signed in as {user?.name}</p>
         </div>
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 flex-wrap justify-end">
+          <div className="inline-flex border border-[#2B1610]/20 bg-white text-[11px]">
+            {[['en', 'EN'], ['hi', 'हिं'], ['gu', 'ગુજ']].map(([code, label]) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => switchLang(code)}
+                className={`px-2 py-1.5 transition-colors ${
+                  lang === code ? 'bg-[#2B1610] text-[#F8F4EC] font-medium' : 'text-[#2B1610]/70 hover:bg-[#2B1610]/5'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <button
             onClick={() => setQuickBookingOpen(true)}
-            className="flex items-center gap-1.5 bg-[#2B1610] text-[#F8F4EC] px-3 py-1.5 text-xs sm:text-sm hover:bg-[#3d2118]"
+            className="flex items-center gap-1 bg-[#2B1610] text-[#F8F4EC] px-3 py-2 text-xs sm:text-sm hover:bg-[#3d2118]"
           >
-            <Plus className="w-3.5 h-3.5" /> Booking
+            <Plus className="w-3.5 h-3.5" /> {t.newBookingBtn}
           </button>
           {/* Notification bell */}
           <div className="relative">
@@ -485,7 +509,7 @@ export default function ReceptionPortal() {
             )}
           </div>
           <button onClick={logout} className="flex items-center gap-1.5 text-sm text-[#2B1610]/50 hover:text-[#2B1610]">
-            <LogOut className="w-4 h-4" /> Sign out
+            <LogOut className="w-4 h-4" /> <span className="hidden sm:inline">{t.signOut}</span>
           </button>
         </div>
       </header>
@@ -498,12 +522,12 @@ export default function ReceptionPortal() {
       )}
 
       <div className="px-4 sm:px-6 pt-4 sm:pt-5">
-        <div className="flex gap-5 sm:gap-6 border-b border-[#2B1610]/15 mb-5 sm:mb-6 overflow-x-auto no-scrollbar">
+        <div className="flex gap-5 sm:gap-6 border-b border-[#2B1610]/15 mb-3 overflow-x-auto no-scrollbar">
           <TabButton active={tab === 'board'} onClick={() => setTab('board')} icon={DoorOpen}>
-            Floor board
+            {t.tabs.board}
           </TabButton>
           <TabButton active={tab === 'bookings'} onClick={() => setTab('bookings')} icon={ClipboardList}>
-            Bookings
+            {t.tabs.bookings}
             {(awaitingCheckin.length + pendingApproval.length) > 0 && (
               <span className="bg-[#8C3B3B] text-[#F8F4EC] text-[10px] px-1.5 py-0.5 rounded-full">
                 {awaitingCheckin.length + pendingApproval.length}
@@ -511,32 +535,70 @@ export default function ReceptionPortal() {
             )}
           </TabButton>
           <TabButton active={tab === 'guests'} onClick={() => setTab('guests')} icon={Users}>
-            Current guests
+            {t.tabs.guests}
           </TabButton>
           <TabButton active={tab === 'luggage'} onClick={() => setTab('luggage')} icon={Briefcase}>
-            Luggage
+            {t.tabs.luggage}
             {luggage.count > 0 && (
               <span className="bg-[#B8792F] text-[#F8F4EC] text-[10px] px-1.5 py-0.5 rounded-full">{luggage.count}</span>
             )}
           </TabButton>
           <TabButton active={tab === 'calendar'} onClick={() => setTab('calendar')} icon={CalendarDays}>
-            Calendar
+            {t.tabs.calendar}
           </TabButton>
           <TabButton active={tab === 'history'} onClick={() => setTab('history')} icon={History}>
-            History
+            {t.tabs.history}
           </TabButton>
           <TabButton active={tab === 'bhojan'} onClick={() => setTab('bhojan')} icon={Soup}>
-            Bhojanshala
+            {t.tabs.bhojan}
           </TabButton>
         </div>
 
+        {/* 1-line plain helper instruction for the current tab */}
+        {t.hints[tab] && (
+          <p className="text-xs sm:text-sm text-[#2B1610]/70 bg-white/60 border border-[#2B1610]/10 px-3 py-2 mb-4">
+            {t.hints[tab]}
+          </p>
+        )}
+
         <div className="pb-12">
-          {tab === 'board' && (
-            <>
-              <DashboardStatsStrip stats={dashStats} />
-              <FloorBoard floors={floors} onSelectRoom={setSelectedRoom} />
-            </>
-          )}
+          {tab === 'board' && (() => {
+            const todayIso = new Date().toISOString().slice(0, 10);
+            const dueCheckouts = [];
+            floors.forEach((f) => {
+              (f.rooms || []).forEach((r) => {
+                if ((r.status === 'occupied' || r.occupiedCount > 0) && r.checkoutTime && String(r.checkoutTime).slice(0, 10) <= todayIso) {
+                  dueCheckouts.push(r);
+                }
+              });
+            });
+            return (
+              <>
+                {dueCheckouts.length > 0 && (
+                  <div className="mb-4 border border-[#C77A34]/40 bg-[#C77A34]/10 p-3">
+                    <p className="text-xs font-medium uppercase tracking-wide text-[#8A5414] mb-2">
+                      {t.todaysCheckoutsTitle} ({dueCheckouts.length})
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {dueCheckouts.map((r) => (
+                        <button
+                          key={r.id}
+                          onClick={() => setSelectedRoom(r)}
+                          className="min-h-[40px] flex items-center gap-2 border border-[#8C3B3B]/30 bg-white px-3 py-1.5 text-xs sm:text-sm text-[#2B1610] hover:bg-[#8C3B3B]/5"
+                        >
+                          <span className="font-serif font-semibold">Rm {r.roomNumber}</span>
+                          <span className="text-[#2B1610]/60 truncate max-w-[140px]">{r.guestName}</span>
+                          <span className="text-[#8C3B3B] font-medium">· {t.collectAndCheckout}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <DashboardStatsStrip stats={dashStats} />
+                <FloorBoard floors={floors} onSelectRoom={setSelectedRoom} />
+              </>
+            );
+          })()}
 
           {tab === 'bookings' && (
             <div className="space-y-8">
@@ -692,6 +754,7 @@ export default function ReceptionPortal() {
       {selectedRoom && (
         <RoomActionModal
           room={selectedRoom}
+          t={t}
           onClose={() => setSelectedRoom(null)}
           onViewId={(id) => { setSelectedRoom(null); setViewingBookingId(id); }}
           onQuickCheckin={(room) => { setSelectedRoom(null); setQuickCheckinRoom(room); }}
@@ -857,33 +920,33 @@ function CheckinListRow({ booking: b, badge = null, onViewId, onDecide, confirma
         {onViewId && (
           <button
             onClick={onViewId}
-            className="flex items-center gap-1.5 border border-[#2B1610]/20 text-[#2B1610]/80 px-3 py-2 text-sm hover:border-[#2B1610]/40"
+            className="min-h-[40px] flex items-center gap-1.5 border border-[#2B1610]/20 text-[#2B1610]/80 px-3 py-2 text-sm hover:border-[#2B1610]/40"
           >
-            <Eye className="w-3.5 h-3.5" /> View ID
+            <Eye className="w-4 h-4" /> View ID
           </button>
         )}
         {onDecide && (
           <button
             onClick={onDecide}
-            className="flex items-center gap-1.5 bg-[#4A6D5C] text-white px-3 py-2 text-sm hover:opacity-90"
+            className="min-h-[40px] flex items-center gap-1.5 bg-[#4A6D5C] text-white px-3.5 py-2 text-sm hover:opacity-90"
           >
-            <CheckCircle2 className="w-3.5 h-3.5" /> Approve / Reject
+            <CheckCircle2 className="w-4 h-4" /> Approve / Reject
           </button>
         )}
         {onEdit && (
           <button
             onClick={onEdit}
-            className="flex items-center gap-1.5 border border-[#2B1610]/20 text-[#2B1610]/80 px-3 py-2 text-sm hover:border-[#2B1610]/40"
+            className="min-h-[40px] flex items-center gap-1.5 border border-[#2B1610]/20 text-[#2B1610]/80 px-3 py-2 text-sm hover:border-[#2B1610]/40"
           >
-            <Pencil className="w-3.5 h-3.5" /> Edit
+            <Pencil className="w-4 h-4" /> Edit
           </button>
         )}
         {onCancel && (
           <button
             onClick={onCancel}
-            className="flex items-center gap-1.5 border border-[#8C3B3B]/40 text-[#8C3B3B] px-3 py-2 text-sm hover:bg-[#8C3B3B]/10"
+            className="min-h-[40px] flex items-center gap-1.5 border border-[#8C3B3B]/40 text-[#8C3B3B] px-3 py-2 text-sm hover:bg-[#8C3B3B]/10"
           >
-            <X className="w-3.5 h-3.5" /> Cancel
+            <X className="w-4 h-4" /> Cancel
           </button>
         )}
         {confirmationLink && (
@@ -891,17 +954,17 @@ function CheckinListRow({ booking: b, badge = null, onViewId, onDecide, confirma
             href={confirmationLink}
             target="_blank"
             rel="noreferrer"
-            className="flex items-center gap-1.5 border border-[#4A6D5C]/40 text-[#4A6D5C] px-3 py-2 text-sm hover:bg-[#4A6D5C]/10"
+            className="min-h-[40px] flex items-center gap-1.5 border border-[#4A6D5C]/40 text-[#4A6D5C] px-3 py-2 text-sm hover:bg-[#4A6D5C]/10"
           >
-            <MessageCircle className="w-3.5 h-3.5" /> Send confirmation
+            <MessageCircle className="w-4 h-4" /> WhatsApp
           </a>
         )}
         {onCheckin && (
           <button
             onClick={onCheckin}
-            className="flex items-center gap-1.5 bg-[#2B1610] text-[#F8F4EC] px-3 py-2 text-sm hover:bg-[#3d2118]"
+            className="min-h-[40px] flex items-center gap-1.5 bg-[#2B1610] text-[#F8F4EC] px-3.5 py-2 text-sm hover:bg-[#3d2118]"
           >
-            <CheckInIcon className="w-3.5 h-3.5" /> Assign room &amp; check in
+            <CheckInIcon className="w-4 h-4" /> Assign room &amp; check in
           </button>
         )}
       </div>
@@ -927,7 +990,7 @@ function TabButton({ active, onClick, icon: Icon, children }) {
 // rooms get simple status-toggle actions; occupied rooms get the
 // guest's billing summary plus checkout + payment editing.
 // ---------------------------------------------------------------------------
-function RoomActionModal({ room, onClose, onViewId, onQuickCheckin, onSetStatus, onCheckout, onRecordPayment, onEditBilling, onCheckoutCharges, onExtendStay, onIssueLuggage, chargeRates, apiBaseUrl, token }) {
+function RoomActionModal({ room, t = RECEPTION_STRINGS.en, onClose, onViewId, onQuickCheckin, onSetStatus, onCheckout, onRecordPayment, onEditBilling, onCheckoutCharges, onExtendStay, onIssueLuggage, chargeRates, apiBaseUrl, token }) {
   const activeGuests = Array.isArray(room.activeGuests) && room.activeGuests.length > 0
     ? room.activeGuests
     : (room.bookingId ? [room] : []);
@@ -958,6 +1021,7 @@ function RoomActionModal({ room, onClose, onViewId, onQuickCheckin, onSetStatus,
   // unless we pass force; checkoutConfirm holds the balance while we ask.
   const [checkingOut, setCheckingOut] = useState(false);
   const [checkoutConfirm, setCheckoutConfirm] = useState(null); // { balance }
+  const [safeCheckoutAsk, setSafeCheckoutAsk] = useState(false);
   const [checkoutErr, setCheckoutErr] = useState(null);
 
   // Checkout charges (late checkout / extra beds / freeform)
@@ -1541,25 +1605,49 @@ function RoomActionModal({ room, onClose, onViewId, onQuickCheckin, onSetStatus,
                 <button
                   onClick={() => doCheckout(true)}
                   disabled={checkingOut}
-                  className="flex-1 bg-[#8C3B3B] text-white py-2 text-sm hover:opacity-90 disabled:opacity-60"
+                  className="flex-1 min-h-[40px] bg-[#8C3B3B] text-white py-2 text-sm hover:opacity-90 disabled:opacity-60"
                 >
                   {checkingOut ? 'Checking out…' : 'Check out anyway'}
                 </button>
                 <button
-                  onClick={() => { setCheckoutConfirm(null); setCheckoutErr(null); }}
-                  className="flex-1 border border-[#2B1610]/20 text-[#2B1610] py-2 text-sm hover:bg-[#2B1610]/5"
+                  onClick={() => { setCheckoutConfirm(null); setCheckoutErr(null); setSafeCheckoutAsk(false); }}
+                  className="flex-1 min-h-[40px] border border-[#2B1610]/20 text-[#2B1610] py-2 text-sm hover:bg-[#2B1610]/5"
                 >
                   Keep guest
                 </button>
               </div>
             </div>
+          ) : safeCheckoutAsk ? (
+            <div className="border border-[#B8792F]/40 bg-[#B8792F]/10 p-3 mb-2">
+              <p className="text-sm text-[#2B1610] mb-2">
+                {t.confirmCheckoutAsk} <b>{currentGuest.guestName}</b> (Rm {room.roomNumber})?
+                <span className="block text-xs text-[#2B1610]/70 mt-1">
+                  {t.paidLabel}: ₹{Number(currentGuest.amountPaid || 0).toLocaleString('en-IN')} · {t.balanceLabel}: ₹{Math.max(0, Number(currentGuest.finalAmount || 0) - Number(currentGuest.amountPaid || 0)).toLocaleString('en-IN')}
+                </span>
+              </p>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => doCheckout(false)}
+                  disabled={checkingOut}
+                  className="flex-1 min-h-[40px] bg-[#8C3B3B] text-white py-2 text-sm hover:opacity-90 disabled:opacity-60"
+                >
+                  {checkingOut ? 'Checking out…' : t.confirmCheckoutBtn}
+                </button>
+                <button
+                  onClick={() => setSafeCheckoutAsk(false)}
+                  className="flex-1 min-h-[40px] border border-[#2B1610]/20 text-[#2B1610] py-2 text-sm hover:bg-[#2B1610]/5"
+                >
+                  {t.cancelBtn}
+                </button>
+              </div>
+            </div>
           ) : (
             <button
-              onClick={() => doCheckout(false)}
+              onClick={() => setSafeCheckoutAsk(true)}
               disabled={checkingOut}
-              className="w-full flex items-center justify-center gap-1.5 bg-[#8C3B3B] text-white py-2.5 text-sm hover:opacity-90 mb-2 disabled:opacity-60"
+              className="w-full min-h-[42px] flex items-center justify-center gap-1.5 bg-[#8C3B3B] text-white py-2.5 text-sm hover:opacity-90 mb-2 disabled:opacity-60"
             >
-              {checkingOut ? 'Checking out…' : 'Check out'}
+              <LogOut className="w-4 h-4" /> {t.checkoutBtn}
             </button>
           )}
           {checkoutErr && <p className="text-xs text-[#8C3B3B] mb-2">{checkoutErr}</p>}

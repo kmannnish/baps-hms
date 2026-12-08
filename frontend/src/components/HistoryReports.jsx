@@ -51,6 +51,7 @@ export default function HistoryReports({
   const [incomeVisible, setIncomeVisible] = useState(false);
   const [calMonth, setCalMonth] = useState(() => { const d = new Date(); return { year: d.getFullYear(), month: d.getMonth() }; });
   const [occupancy, setOccupancy] = useState({ roomTypes: [], days: [] });
+  const [calendarBookings, setCalendarBookings] = useState([]);
   const [confirmReopen, setConfirmReopen] = useState(null); // booking id awaiting an undo-checkout confirm
   const [reopeningId, setReopeningId] = useState(null);     // booking id whose reopen is in flight
   const [actionMsg, setActionMsg] = useState(null);         // { ok, text } banner shown above the history table
@@ -163,12 +164,20 @@ export default function HistoryReports({
     const from = `${year}-${String(month + 1).padStart(2, '0')}-01`;
     const last = new Date(year, month + 1, 0).getDate();
     const to = `${year}-${String(month + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
-    const occ = await fetchObject(
-      `${apiBaseUrl}/bookings/calendar?from=${from}&to=${to}`,
-      { headers: authHeaders },
-      { roomTypes: [], days: [] }
-    );
+    const prevFrom = new Date(Date.UTC(year, month, 1 - 30)).toISOString().slice(0, 10);
+    const [occ, calBks] = await Promise.all([
+      fetchObject(
+        `${apiBaseUrl}/bookings/calendar?from=${from}&to=${to}`,
+        { headers: authHeaders },
+        { roomTypes: [], days: [] }
+      ),
+      fetchArray(
+        `${apiBaseUrl}/bookings/history?status=pending,approved,modified,checked_in&from=${prevFrom}&to=${to}`,
+        { headers: authHeaders }
+      ),
+    ]);
     setOccupancy(occ && Array.isArray(occ.days) ? occ : { roomTypes: [], days: [] });
+    setCalendarBookings(calBks);
   }, [apiBaseUrl, token]);
 
   useEffect(() => { loadOccupancy(calMonth); }, [calMonth, loadOccupancy]);
@@ -416,7 +425,7 @@ export default function HistoryReports({
         <p className="text-xs text-[#2B1610]/50 mb-3">
           Rooms committed per day for each type — page ahead to see next month's load.
         </p>
-        <OccupancyCalendar occupancy={occupancy} calendarMonth={calMonth} onChangeMonth={setCalMonth} />
+        <OccupancyCalendar bookings={calendarBookings} occupancy={occupancy} calendarMonth={calMonth} onChangeMonth={setCalMonth} />
       </div>
 
       {/* Monthly trend */}

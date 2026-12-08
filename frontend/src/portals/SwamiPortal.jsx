@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import SwamiDashboard from '../components/SwamiDashboard';
 import HistoryReports from '../components/HistoryReports';
 import EditBookingModal from '../components/EditBookingModal';
+import OccupancyCalendar from '../components/OccupancyCalendar';
 import { fetchArray, fetchObject } from '../lib/api';
 import { fmtDate } from '../lib/datetime';
 
@@ -16,6 +17,25 @@ export default function SwamiPortal() {
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const d = new Date(); return { year: d.getFullYear(), month: d.getMonth() };
   });
+  const [calendarOcc, setCalendarOcc] = useState({ roomTypes: [], days: [] });
+  const [calendarBookings, setCalendarBookings] = useState([]);
+
+  const loadCalendar = useCallback(async ({ year, month }) => {
+    const from = `${year}-${String(month + 1).padStart(2, '0')}-01`;
+    const last = new Date(year, month + 1, 0).getDate();
+    const to = `${year}-${String(month + 1).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+    const prevFrom = new Date(Date.UTC(year, month, 1 - 30)).toISOString().slice(0, 10);
+    const [occ, calBks] = await Promise.all([
+      fetchObject(`${apiBaseUrl}/bookings/calendar?from=${from}&to=${to}`, { headers: authHeaders }, { roomTypes: [], days: [] }),
+      fetchArray(`${apiBaseUrl}/bookings/history?status=pending,approved,modified,checked_in&from=${prevFrom}&to=${to}`, { headers: authHeaders }),
+    ]);
+    setCalendarOcc(occ && Array.isArray(occ.days) ? occ : { roomTypes: [], days: [] });
+    setCalendarBookings(calBks);
+  }, [apiBaseUrl, token]);
+
+  useEffect(() => {
+    if (tab === 'calendar') loadCalendar(calendarMonth);
+  }, [tab, calendarMonth, loadCalendar]);
   const [roomTypes, setRoomTypes] = useState([]);
   const [rooms, setRooms] = useState([]);
   const [templates, setTemplates] = useState({});
@@ -134,10 +154,9 @@ export default function SwamiPortal() {
           )}
           {tab === 'reports' && <HistoryReports apiBaseUrl={apiBaseUrl} token={token} canModify canSetBilling />}
           {tab === 'calendar' && (
-            <FutureCalendar
-              bookings={futureBookings}
-              roomTypes={roomTypes}
-              rooms={rooms}
+            <OccupancyCalendar
+              bookings={calendarBookings}
+              occupancy={calendarOcc}
               calendarMonth={calendarMonth}
               onChangeMonth={setCalendarMonth}
             />
