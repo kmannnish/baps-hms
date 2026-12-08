@@ -618,46 +618,6 @@ export default function ReceptionPortal() {
                 }}
               />
 
-              {/* Awaiting approval — pending a decision */}
-              <section>
-                <div className="flex items-center gap-2 mb-3">
-                  <h3 className="font-serif text-lg text-[#2B1610]">Awaiting approval</h3>
-                  {pendingApproval.length > 0 && (
-                    <span className="bg-[#C77A34] text-[#F8F4EC] text-[11px] px-2 py-0.5 rounded-full">{pendingApproval.length}</span>
-                  )}
-                </div>
-                {pendingApproval.length === 0 ? (
-                  <p className="text-sm text-[#2B1610]/40">Nothing waiting for approval.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {pendingApproval.map((b) => {
-                      const perms = user?.permissions || [];
-                      const canDecide = b.channel === 'walkin'
-                        ? perms.includes('can_approve_bookings')
-                        : (perms.includes('can_approve_bookings') && perms.includes('can_approve_online_bookings'));
-                      return (
-                        <CheckinListRow
-                          key={b.id}
-                          booking={b}
-                          badge={
-                            <>
-                              <span className="text-[10px] uppercase tracking-wide bg-[#B8792F]/15 text-[#B8792F] px-1.5 py-0.5">
-                                {b.status === 'modified' ? 'Modified' : 'Pending'}
-                              </span>
-                              <span className="text-[10px] uppercase tracking-wide bg-[#2B1610]/5 text-[#2B1610]/50 px-1.5 py-0.5">
-                                {b.channel === 'walkin' ? 'Walk-in' : 'Online'}
-                              </span>
-                            </>
-                          }
-                          onViewId={() => setViewingBookingId(b.id)}
-                          onDecide={canDecide ? () => setDecidingBooking(b) : null}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-
               {/* Awaiting check-in — approved, unassigned, arriving today or earlier */}
               <section>
                 <div className="flex items-center gap-2 mb-3">
@@ -716,6 +676,46 @@ export default function ReceptionPortal() {
                         onCancel={() => setCancelBooking(b)}
                       />
                     ))}
+                  </div>
+                )}
+              </section>
+
+              {/* Awaiting approval — pending a decision */}
+              <section>
+                <div className="flex items-center gap-2 mb-3">
+                  <h3 className="font-serif text-lg text-[#2B1610]">Awaiting approval</h3>
+                  {pendingApproval.length > 0 && (
+                    <span className="bg-[#C77A34] text-[#F8F4EC] text-[11px] px-2 py-0.5 rounded-full">{pendingApproval.length}</span>
+                  )}
+                </div>
+                {pendingApproval.length === 0 ? (
+                  <p className="text-sm text-[#2B1610]/40">Nothing waiting for approval.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {pendingApproval.map((b) => {
+                      const perms = user?.permissions || [];
+                      const canDecide = b.channel === 'walkin'
+                        ? perms.includes('can_approve_bookings')
+                        : (perms.includes('can_approve_bookings') && perms.includes('can_approve_online_bookings'));
+                      return (
+                        <CheckinListRow
+                          key={b.id}
+                          booking={b}
+                          badge={
+                            <>
+                              <span className="text-[10px] uppercase tracking-wide bg-[#B8792F]/15 text-[#B8792F] px-1.5 py-0.5">
+                                {b.status === 'modified' ? 'Modified' : 'Pending'}
+                              </span>
+                              <span className="text-[10px] uppercase tracking-wide bg-[#2B1610]/5 text-[#2B1610]/50 px-1.5 py-0.5">
+                                {b.channel === 'walkin' ? 'Walk-in' : 'Online'}
+                              </span>
+                            </>
+                          }
+                          onViewId={() => setViewingBookingId(b.id)}
+                          onDecide={canDecide ? () => setDecidingBooking(b) : null}
+                        />
+                      );
+                    })}
                   </div>
                 )}
               </section>
