@@ -42,10 +42,31 @@ function parseHHMM(s) {
   return h * 60 + min;
 }
 
+function istDateStr(now = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
+}
+
+function istMinutes(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const h = Number(parts.find((p) => p.type === 'hour')?.value || 0) % 24;
+  const m = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+  return h * 60 + m;
+}
+
 // Which meal the dynamic view highlights right now. Before breakfast time the
 // next meal up is breakfast, so early-morning collapses into 'breakfast'.
 function currentMeal(timings, now = new Date()) {
-  const nm = now.getHours() * 60 + now.getMinutes();
+  const nm = istMinutes(now);
   const b = parseHHMM(timings.breakfast) ?? 7 * 60 + 30;
   const l = parseHHMM(timings.lunch) ?? 11 * 60 + 30;
   const d = parseHHMM(timings.dinner) ?? 19 * 60 + 30;
@@ -77,8 +98,6 @@ async function getDiningGuests(pool) {
      JOIN room_types rt ON rt.id = b.room_type_id
      LEFT JOIN rooms r ON r.id = b.room_id
      WHERE b.status = 'checked_in'
-       AND b.checkin_date <= CURRENT_DATE
-       AND b.checkout_date >= CURRENT_DATE
      ORDER BY b.guest_name`
   );
   return rows.map((b) => ({
@@ -125,7 +144,7 @@ async function getDiningData(pool, now = new Date()) {
   const timings = mealTimings(settings);
   const guests = await getDiningGuests(pool);
   return {
-    date: toDateStr(now),
+    date: istDateStr(now),
     timings,
     currentMeal: currentMeal(timings, now),
     meals: summarize(guests),
@@ -138,6 +157,8 @@ module.exports = {
   mealTimings,
   parseHHMM,
   currentMeal,
+  istDateStr,
+  istMinutes,
   getSettingsMap,
   getDiningGuests,
   summarize,

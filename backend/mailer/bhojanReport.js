@@ -12,7 +12,7 @@
  */
 
 const { createTransport, isMailConfigured, mailConfig } = require('./transport');
-const { getDiningData, getSettingsMap, parseHHMM, MEALS } = require('../utils/bhojanData');
+const { getDiningData, getSettingsMap, parseHHMM, istDateStr, istMinutes, MEALS } = require('../utils/bhojanData');
 const { fmtDate } = require('../pdf/base');
 const { toDateStr } = require('../utils/occupancy');
 
@@ -210,10 +210,10 @@ async function runBhojanReportIfDue(pool) {
     if (target == null) return;
 
     const now = new Date();
-    const today = toDateStr(now);
+    const today = istDateStr(now);
     if (settings.bhojan_report_last_sent === today) return; // already sent today
 
-    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const nowMinutes = istMinutes(now);
     if (nowMinutes < target) return;
 
     running = true;
