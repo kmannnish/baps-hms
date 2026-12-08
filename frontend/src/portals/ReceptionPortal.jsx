@@ -510,23 +510,23 @@ export default function ReceptionPortal() {
               </span>
             )}
           </TabButton>
+          <TabButton active={tab === 'guests'} onClick={() => setTab('guests')} icon={Users}>
+            Current guests
+          </TabButton>
           <TabButton active={tab === 'luggage'} onClick={() => setTab('luggage')} icon={Briefcase}>
             Luggage
             {luggage.count > 0 && (
               <span className="bg-[#B8792F] text-[#F8F4EC] text-[10px] px-1.5 py-0.5 rounded-full">{luggage.count}</span>
             )}
           </TabButton>
-          <TabButton active={tab === 'guests'} onClick={() => setTab('guests')} icon={Users}>
-            Current guests
-          </TabButton>
-          <TabButton active={tab === 'bhojan'} onClick={() => setTab('bhojan')} icon={Soup}>
-            Bhojanshala
+          <TabButton active={tab === 'calendar'} onClick={() => setTab('calendar')} icon={CalendarDays}>
+            Calendar
           </TabButton>
           <TabButton active={tab === 'history'} onClick={() => setTab('history')} icon={History}>
             History
           </TabButton>
-          <TabButton active={tab === 'calendar'} onClick={() => setTab('calendar')} icon={CalendarDays}>
-            Calendar
+          <TabButton active={tab === 'bhojan'} onClick={() => setTab('bhojan')} icon={Soup}>
+            Bhojanshala
           </TabButton>
         </div>
 
