@@ -1585,6 +1585,78 @@ module.exports = function (io) {
   }));
 
   // ------------------------------------------------------------------------
+  // POST /bookings/:id/unassign — undo an accidental room assignment / check-in.
+  // Frees the room(s) back to 'ready' (or updates shared bed occupancy) and
+  // returns the booking to 'approved' (room_id = NULL, ata_actual_arrival = NULL)
+  // so it shows up in "Awaiting check-in" again.
+  // ------------------------------------------------------------------------
+  router.post('/:id/unassign', requireAuth, requirePermission('can_checkin_checkout'), asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const client = await pool.connect();
+    let updatedBooking;
+    let releasedRooms = [];
+    try {
+      await client.query('BEGIN');
+      const { rows: bRows } = await client.query(
+        `SELECT * FROM bookings WHERE id = $1 FOR UPDATE OF bookings`, [id]
+      );
+      const b = bRows[0];
+      if (!b) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'BOOKING_NOT_FOUND' });
+      }
+      if (b.status !== 'checked_in') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'NOT_CHECKED_IN', message: 'Only a checked-in booking can be unassigned.' });
+      }
+
+      const { rows: assigned } = await client.query(
+        `SELECT room_id FROM booking_rooms WHERE booking_id = $1`, [id]
+      );
+      const roomIds = [...new Set(assigned.map((a) => a.room_id))];
+      if (roomIds.length === 0 && b.room_id) roomIds.push(b.room_id);
+
+      await client.query(`DELETE FROM booking_rooms WHERE booking_id = $1`, [id]);
+
+      const { rows } = await client.query(
+        `UPDATE bookings
+            SET status = 'approved',
+                room_id = NULL,
+                ata_actual_arrival = NULL,
+                updated_at = now()
+          WHERE id = $1
+          RETURNING *`,
+        [id]
+      );
+      updatedBooking = rows[0];
+
+      for (const rid of roomIds) {
+        const nextStatus = await syncRoomStatus(client, rid);
+        releasedRooms.push({ roomId: rid, status: nextStatus });
+      }
+
+      await client.query(
+        `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, 'booking.room_unassigned', 'booking', $2, $3)`,
+        [req.user.id, id, JSON.stringify({ roomIds })]
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    for (const r of releasedRooms) {
+      io.emit('room:status_changed', r);
+    }
+    io.to('role:receptionist').emit('booking:updated', updatedBooking);
+    io.emit('bhojan:changed', { bookingId: id });
+    res.json(updatedBooking);
+  }));
+
+  // ------------------------------------------------------------------------
   // POST /bookings/hall — Reception-counter hall booking (feature D). A hall is
   // a room_type with is_hall=true, charged PER PERSON at a rate the desk enters
   // (not per-night), and never shown on the public Customer form. It is created

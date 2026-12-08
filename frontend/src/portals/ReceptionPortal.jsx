@@ -775,7 +775,7 @@ export default function ReceptionPortal() {
           onEditBilling={editBilling}
           onCheckoutCharges={applyCheckoutCharges}
           onExtendStay={extendStay}
-          onRoomChanged={() => { setSelectedRoom(null); loadBoard(); loadDashStats(); }}
+          onRoomChanged={() => { setSelectedRoom(null); loadBoard(); loadAwaitingCheckin(); loadDashStats(); }}
           onIssueLuggage={issueToken}
           chargeRates={chargeRates}
           apiBaseUrl={apiBaseUrl}
@@ -1090,6 +1090,31 @@ function RoomActionModal({ room, floors = [], awaitingCheckin = [], t = RECEPTIO
       setShiftMsg({ ok: false, text: 'Network error — could not shift room.' });
     } finally {
       setShifting(false);
+    }
+  };
+
+  const [unassigning, setUnassigning] = useState(false);
+  const [confirmUnassign, setConfirmUnassign] = useState(false);
+  const [unassignMsg, setUnassignMsg] = useState(null);
+
+  const handleUnassignRoom = async () => {
+    setUnassigning(true);
+    setUnassignMsg(null);
+    try {
+      const res = await fetch(`${apiBaseUrl}/bookings/${currentGuest.bookingId}/unassign`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setUnassignMsg(body.message || body.error || 'Could not unassign room.');
+        return;
+      }
+      onRoomChanged?.();
+    } catch {
+      setUnassignMsg('Network error — could not unassign room.');
+    } finally {
+      setUnassigning(false);
     }
   };
 
@@ -1738,6 +1763,42 @@ function RoomActionModal({ room, floors = [], awaitingCheckin = [], t = RECEPTIO
                 )}
               </div>
             )}
+            <div className="mt-2.5 pt-2.5 border-t border-[#2B1610]/10">
+              {!confirmUnassign ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmUnassign(true)}
+                  className="w-full text-left text-xs text-[#8C3B3B] hover:underline"
+                >
+                  Assigned by mistake? Unassign room (move back to Awaiting check-in)
+                </button>
+              ) : (
+                <div className="space-y-2 bg-[#8C3B3B]/5 border border-[#8C3B3B]/25 p-2.5">
+                  <p className="text-xs text-[#2B1610]">
+                    Release Room {room.roomNumber} and move <b>{currentGuest.guestName}</b> back to Awaiting check-in?
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleUnassignRoom}
+                      disabled={unassigning}
+                      className="flex-1 bg-[#8C3B3B] text-white py-1.5 text-xs hover:opacity-90 disabled:opacity-50"
+                    >
+                      {unassigning ? 'Unassigning…' : 'Yes, Unassign Room'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmUnassign(false)}
+                      disabled={unassigning}
+                      className="px-3 border border-[#2B1610]/20 text-xs text-[#2B1610]/70 hover:bg-white"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+              {unassignMsg && <p className="text-xs text-[#8C3B3B] mt-1">{unassignMsg}</p>}
+            </div>
           </div>
 
           {/* Luggage token — printable claim check for bags left in the hall */}
