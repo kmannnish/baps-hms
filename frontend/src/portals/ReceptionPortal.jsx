@@ -403,12 +403,13 @@ export default function ReceptionPortal() {
   // Extend a checked-in guest's stay by N nights. The backend refuses (409
   // NO_VACANCY_FOR_EXTENSION) if the room type is full across the new night(s),
   // so a denied extension surfaces as a message rather than an overbooking.
-  const extendStay = async (bookingId, nights) => {
+  const extendStay = async (bookingId, payload) => {
     try {
+      const bodyPayload = typeof payload === 'object' ? payload : { nights: payload };
       const res = await fetch(`${apiBaseUrl}/bookings/${bookingId}/extend`, {
         method: 'POST',
         headers: authHeaders,
-        body: JSON.stringify({ nights }),
+        body: JSON.stringify(bodyPayload),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -1008,8 +1009,14 @@ function RoomActionModal({ room, t = RECEPTION_STRINGS.en, onClose, onViewId, on
   const [showPayHistory, setShowPayHistory] = useState(false);
   const [payHistory, setPayHistory] = useState([]);
 
-  // Extend stay
-  const [extendNights, setExtendNights] = useState(1);
+  // Extend / edit checkout date (supports picking exact date + live availability check)
+  const currentCheckoutIso = currentGuest.checkoutTime ? String(currentGuest.checkoutTime).slice(0, 10) : '';
+  const [extendDate, setExtendDate] = useState(() => {
+    if (!currentCheckoutIso) return '';
+    const [y, m, d] = currentCheckoutIso.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+  });
+  const [extendAvail, setExtendAvail] = useState(null); // { available, cap } | null
   const [extending, setExtending] = useState(false);
   const [extendMsg, setExtendMsg] = useState(null); // { ok, text }
 
@@ -1146,19 +1153,36 @@ function RoomActionModal({ room, t = RECEPTION_STRINGS.en, onClose, onViewId, on
     setShowCharges(false);
   };
 
+  useEffect(() => {
+    if (!extendDate || !currentCheckoutIso || !room.roomTypeId || extendDate <= currentCheckoutIso) {
+      setExtendAvail(null);
+      return;
+    }
+    let active = true;
+    fetchObject(
+      `${apiBaseUrl}/bookings/availability?roomTypeId=${room.roomTypeId}&checkin=${currentCheckoutIso}&checkout=${extendDate}&numRooms=1`,
+      {},
+      null
+    ).then((res) => {
+      if (active && res && res.available !== undefined) setExtendAvail(res);
+    });
+    return () => { active = false; };
+  }, [extendDate, currentCheckoutIso, room.roomTypeId, apiBaseUrl]);
+
   const handleExtend = async () => {
-    const n = Math.max(1, Math.floor(Number(extendNights) || 1));
+    if (!extendDate) return;
     setExtending(true);
     setExtendMsg(null);
-    const result = await onExtendStay?.(currentGuest.bookingId, n);
+    const result = await onExtendStay?.(currentGuest.bookingId, { newCheckoutDate: extendDate });
     setExtending(false);
     if (result?.ok) {
+      const diff = Number(result.extensionCharge || 0);
       setExtendMsg({
         ok: true,
-        text: `Extended to ${result.newCheckout}. Extra charge ₹${Number(result.extensionCharge || 0).toLocaleString('en-IN')}.`,
+        text: `Checkout updated to ${fmtDate(result.newCheckout)} (${diff >= 0 ? `+₹${diff.toLocaleString('en-IN')}` : `-₹${Math.abs(diff).toLocaleString('en-IN')}`}).`,
       });
     } else {
-      setExtendMsg({ ok: false, text: result?.error || 'Could not extend the stay.' });
+      setExtendMsg({ ok: false, text: result?.error || 'Could not update checkout date.' });
     }
   };
 
@@ -1540,25 +1564,36 @@ function RoomActionModal({ room, t = RECEPTION_STRINGS.en, onClose, onViewId, on
             </button>
           </div>
 
-          {/* Extend stay — refused by the server if the room type is full on the new night(s) */}
+          {/* Extend / Change Checkout Date — calendar picker + live future availability preview */}
           <div className="border border-[#2B1610]/10 p-3 mb-2">
-            <p className="text-xs font-medium text-[#2B1610]/60 uppercase tracking-wide mb-2">Extend stay</p>
-            <div className="flex items-center gap-2">
-              <label className="text-xs text-[#2B1610]/60">Nights</label>
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-xs font-medium text-[#2B1610]/60 uppercase tracking-wide">Extend / Edit Checkout Date</p>
+              {currentCheckoutIso && (
+                <span className="text-[11px] text-[#2B1610]/50">Current: {fmtDate(currentCheckoutIso)}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
               <input
-                type="number" min={1} step="1"
-                value={extendNights}
-                onChange={(e) => setExtendNights(e.target.value)}
-                className="border border-[#2B1610]/20 bg-white px-2 py-1.5 text-sm w-16"
+                type="date"
+                value={extendDate}
+                onChange={(e) => setExtendDate(e.target.value)}
+                className="border border-[#2B1610]/20 bg-white px-2.5 py-1.5 text-sm flex-1 min-w-[140px]"
               />
               <button
                 onClick={handleExtend}
-                disabled={extending}
-                className="flex-1 flex items-center justify-center gap-1.5 border border-[#4A6D5C]/40 text-[#4A6D5C] py-2 text-sm hover:bg-[#4A6D5C]/5 disabled:opacity-60"
+                disabled={extending || !extendDate || (extendAvail && extendAvail.available <= 0)}
+                className="min-h-[38px] flex items-center justify-center gap-1.5 border border-[#4A6D5C]/40 bg-[#4A6D5C]/5 text-[#4A6D5C] px-3 py-1.5 text-sm hover:bg-[#4A6D5C]/10 disabled:opacity-50"
               >
-                <Clock className="w-3.5 h-3.5" /> {extending ? 'Extending…' : 'Extend stay'}
+                <CalendarDays className="w-3.5 h-3.5" /> {extending ? 'Updating…' : 'Update Checkout'}
               </button>
             </div>
+            {extendAvail && (
+              <p className={`text-xs mt-1.5 ${extendAvail.available > 0 ? 'text-[#4A6D5C]' : 'text-[#8C3B3B] font-medium'}`}>
+                {extendAvail.available > 0
+                  ? `✓ ${extendAvail.available} of ${extendAvail.cap} ${room.roomType} room(s) free until ${fmtDate(extendDate)}`
+                  : `⚠️ No ${room.roomType} rooms free for those extended dates (0 of ${extendAvail.cap})`}
+              </p>
+            )}
             {extendMsg && (
               <p className={`text-xs mt-2 ${extendMsg.ok ? 'text-[#4A6D5C]' : 'text-[#8C3B3B]'}`}>
                 {extendMsg.text}

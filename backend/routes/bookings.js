@@ -1175,7 +1175,7 @@ module.exports = function (io) {
   // total nights at the booking's billing tier, preserving any late/extra charges.
   router.post('/:id/extend', requireAuth, requirePermission('can_checkin_checkout'), asyncHandler(async (req, res) => {
     const { id } = req.params;
-    const nights = Math.max(1, Math.floor(Number(req.body.nights) || 1));
+    const requestedDate = req.body.newCheckoutDate ? String(req.body.newCheckoutDate).slice(0, 10) : null;
 
     const { rows: bRows } = await pool.query(
       `SELECT room_type_id, num_rooms, checkin_date, checkout_date, status,
@@ -1188,50 +1188,59 @@ module.exports = function (io) {
       return res.status(409).json({ error: 'NOT_CHECKED_IN', message: 'Only a checked-in booking can be extended.' });
     }
 
-    // node-pg parses DATE columns as *local* midnight, so read the day back from
-    // local components — .toISOString() would shift the date by a day in any
-    // timezone behind UTC (e.g. IST on the Reception PC).
-    const toDateStr = (d) =>
-      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const newCheckout = new Date(b.checkout_date);
-    newCheckout.setDate(newCheckout.getDate() + nights);
-    const newCheckoutStr = toDateStr(newCheckout);
-    const oldCheckoutStr = toDateStr(new Date(b.checkout_date));
+    const toIso = (val) => {
+      if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val)) return val.slice(0, 10);
+      const d = new Date(val);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+    const checkinStr = toIso(b.checkin_date);
+    const oldCheckoutStr = toIso(b.checkout_date);
 
-    // Capacity across the extension window [oldCheckout, newCheckout): reserve
-    // num_rooms per OTHER overlapping approved/checked-in booking of this type.
+    let newCheckoutStr = requestedDate;
+    if (!newCheckoutStr) {
+      const nightsAdd = Math.max(1, Math.floor(Number(req.body.nights) || 1));
+      const [y, m, d] = oldCheckoutStr.split('-').map(Number);
+      newCheckoutStr = new Date(Date.UTC(y, m - 1, d + nightsAdd)).toISOString().slice(0, 10);
+    }
+
+    if (newCheckoutStr <= checkinStr) {
+      return res.status(400).json({ error: 'CHECKOUT_BEFORE_CHECKIN', message: 'Check-out date must be after check-in date.' });
+    }
+
     const numRooms = b.num_rooms ?? 1;
-    const { rows: capRows } = await pool.query(
-      `SELECT
-         (SELECT COUNT(*) FROM rooms WHERE room_type_id = $1) AS total,
-         COALESCE((
-           SELECT SUM(num_rooms) FROM bookings
-           WHERE room_type_id = $1
-             AND status IN ('approved','checked_in')
-             AND id <> $2
-             AND checkin_date < $4 AND checkout_date > $3
-         ), 0) AS reserved`,
-      [b.room_type_id, id, oldCheckoutStr, newCheckoutStr]
-    );
-    const available = parseInt(capRows[0].total, 10) - parseInt(capRows[0].reserved, 10);
-    if (available < numRooms) {
-      return res.status(409).json({ error: 'NO_VACANCY_FOR_EXTENSION', message: 'No availability to extend into the next day(s).' });
+    // Only check vacancy if extending past the current checkout date (reducing is always allowed).
+    if (newCheckoutStr > oldCheckoutStr) {
+      const { rows: capRows } = await pool.query(
+        `SELECT
+           (SELECT COUNT(*) FROM rooms WHERE room_type_id = $1) AS total,
+           COALESCE((
+             SELECT SUM(num_rooms) FROM bookings
+             WHERE room_type_id = $1
+               AND status IN ('approved','checked_in')
+               AND id <> $2
+               AND checkin_date < $4 AND checkout_date > $3
+           ), 0) AS reserved`,
+        [b.room_type_id, id, oldCheckoutStr, newCheckoutStr]
+      );
+      const available = parseInt(capRows[0].total, 10) - parseInt(capRows[0].reserved, 10);
+      if (available < numRooms) {
+        return res.status(409).json({ error: 'NO_VACANCY_FOR_EXTENSION', message: 'No availability to extend into the selected date(s).' });
+      }
     }
 
     // Recompute the room charge for the new total nights; preserve late/extra charges
-    // (mirrors how /checkout-charges reconstructs final_amount).
     const { rows: rtRows } = await pool.query(`SELECT base_price FROM room_types WHERE id = $1`, [b.room_type_id]);
     const basePrice = Number(rtRows[0]?.base_price ?? 0);
     const { gstPercent } = await getTaxSettings();
-    const oldNights = nightsBetween(b.checkin_date, b.checkout_date);
-    const newNights = oldNights + nights;
+    const newNights = nightsBetween(checkinStr, newCheckoutStr);
+    const oldNights = nightsBetween(checkinStr, oldCheckoutStr);
     const newBase = calculateFinalAmount({ basePrice, numRooms, nights: newNights, billingTier: b.billing_tier, discountPercent: b.discount_percent, gstPercent });
     const priorLate = Number(b.late_checkout_surcharge ?? 0);
     const priorExtra = Array.isArray(b.extra_charges)
       ? b.extra_charges.reduce((s, c) => s + (Number(c?.amount) || 0), 0)
       : 0;
     const oldBase = Math.max(0, Number(b.final_amount ?? 0) - priorLate - priorExtra);
-    const extensionCharge = Math.max(0, newBase - oldBase);
+    const extensionCharge = newBase - oldBase;
     const newFinal = newBase + priorLate + priorExtra;
 
     const { rows } = await pool.query(
@@ -1243,11 +1252,11 @@ module.exports = function (io) {
     await pool.query(
       `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, metadata)
        VALUES ($1, 'booking.extended', 'booking', $2, $3)`,
-      [req.user.id, id, JSON.stringify({ nights, newCheckout: newCheckoutStr, extensionCharge, newFinal })]
+      [req.user.id, id, JSON.stringify({ nightsDelta: newNights - oldNights, newCheckout: newCheckoutStr, extensionCharge, newFinal })]
     );
 
     io.to('role:receptionist').emit('booking:updated', rows[0]);
-    res.json({ booking: rows[0], extensionCharge, newCheckout: newCheckoutStr, nights });
+    res.json({ booking: rows[0], extensionCharge, newCheckout: newCheckoutStr, nights: newNights - oldNights });
   }));
 
   // PUT /bookings/:id/billing — set/adjust billing tier & recompute final_amount.
