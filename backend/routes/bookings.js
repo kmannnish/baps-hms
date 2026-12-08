@@ -1259,6 +1259,198 @@ module.exports = function (io) {
     res.json({ booking: rows[0], extensionCharge, newCheckout: newCheckoutStr, nights: newNights - oldNights });
   }));
 
+  // POST /bookings/:id/change-room — move a checked-in guest to another room
+  // (same type like 101->102, different type like Non-AC->AC, or mid-stay split).
+  router.post('/:id/change-room', requireAuth, requirePermission('can_checkin_checkout'), asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const newRoomId = req.body.newRoomId;
+    const mode = req.body.mode === 'from_today' ? 'from_today' : 'full';
+    if (!newRoomId) return res.status(400).json({ error: 'NEW_ROOM_REQUIRED', message: 'Select a target room.' });
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const { rows: bRows } = await client.query(
+        `SELECT b.*, rt.name AS old_rt_name, rt.base_price AS old_base_price
+         FROM bookings b
+         JOIN room_types rt ON rt.id = b.room_type_id
+         WHERE b.id = $1 FOR UPDATE OF b`,
+        [id]
+      );
+      const b = bRows[0];
+      if (!b) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'BOOKING_NOT_FOUND' });
+      }
+      if (b.status !== 'checked_in') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'NOT_CHECKED_IN', message: 'Only a checked-in booking can shift rooms.' });
+      }
+
+      const { rows: nrRows } = await client.query(
+        `SELECT r.id, r.room_number, r.status, r.bed_count, r.room_type_id,
+                rt.name AS new_rt_name, rt.base_price AS new_base_price, rt.is_shared
+         FROM rooms r
+         JOIN room_types rt ON rt.id = r.room_type_id
+         WHERE r.id = $1 FOR UPDATE OF r`,
+        [newRoomId]
+      );
+      const newRoom = nrRows[0];
+      if (!newRoom) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'ROOM_NOT_FOUND', message: 'Target room not found.' });
+      }
+      if (newRoom.status === 'maintenance') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'ROOM_UNDER_MAINTENANCE', message: `Room ${newRoom.room_number} is under maintenance.` });
+      }
+
+      const totalBeds = Math.max(1, (b.pax_men || 0) + (b.pax_women || 0) + (b.pax_children || 0));
+      const newBedsUsed = newRoom.is_shared ? totalBeds : 1;
+
+      if (!newRoom.is_shared && newRoom.status !== 'ready') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ error: 'ROOM_NOT_READY', message: `Room ${newRoom.room_number} is not ready.` });
+      }
+      if (newRoom.is_shared) {
+        const { rows: usedRows } = await client.query(
+          `SELECT COALESCE(SUM(br.beds_used), 0)::int AS used
+           FROM booking_rooms br
+           JOIN bookings bk ON bk.id = br.booking_id
+           WHERE br.room_id = $1 AND bk.status = 'checked_in' AND bk.id <> $2`,
+          [newRoomId, id]
+        );
+        const free = Math.max(0, newRoom.bed_count - (usedRows[0]?.used ?? 0));
+        if (free < newBedsUsed) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            error: 'ROOM_CAPACITY_EXCEEDED',
+            message: `Room ${newRoom.room_number} only has ${free} free bed(s)/seat(s).`,
+          });
+        }
+      }
+
+      const { rows: oldLinks } = await client.query(
+        `SELECT room_id FROM booking_rooms WHERE booking_id = $1`,
+        [id]
+      );
+      const oldRoomIds = oldLinks.map((r) => r.room_id);
+      if (b.room_id && !oldRoomIds.includes(b.room_id)) oldRoomIds.push(b.room_id);
+
+      await client.query(`DELETE FROM booking_rooms WHERE booking_id = $1`, [id]);
+      await client.query(
+        `INSERT INTO booking_rooms (booking_id, room_id, beds_used) VALUES ($1, $2, $3)`,
+        [id, newRoomId, newBedsUsed]
+      );
+
+      // Recompute billing if room type changed
+      const { gstPercent } = await getTaxSettings();
+      const totalNights = Math.max(1, nightsBetween(b.checkin_date, b.checkout_date));
+      const priorLate = Number(b.late_checkout_surcharge ?? 0);
+      const priorExtra = Array.isArray(b.extra_charges)
+        ? b.extra_charges.reduce((s, c) => s + (Number(c?.amount) || 0), 0)
+        : 0;
+
+      let newFinal = Number(b.final_amount ?? 0);
+      if (String(newRoom.room_type_id) !== String(b.room_type_id)) {
+        if (mode === 'from_today') {
+          const todayIst = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+          const checkinStr = typeof b.checkin_date === 'string'
+            ? b.checkin_date.slice(0, 10)
+            : new Date(b.checkin_date).toISOString().slice(0, 10);
+          const daysStayedOld = Math.max(0, Math.min(totalNights - 1, nightsBetween(checkinStr, todayIst) - (todayIst <= checkinStr ? 1 : 0)));
+          const daysNew = Math.max(1, totalNights - daysStayedOld);
+          const oldPart = daysStayedOld > 0
+            ? calculateFinalAmount({
+                basePrice: Number(b.old_base_price || 0),
+                numRooms: 1,
+                nights: daysStayedOld,
+                billingTier: b.billing_tier,
+                discountPercent: b.discount_percent,
+                gstPercent,
+              })
+            : 0;
+          const newPart = calculateFinalAmount({
+            basePrice: Number(newRoom.new_base_price || 0),
+            numRooms: 1,
+            nights: daysNew,
+            billingTier: b.billing_tier,
+            discountPercent: b.discount_percent,
+            gstPercent,
+          });
+          newFinal = oldPart + newPart + priorLate + priorExtra;
+        } else {
+          const fullNewBase = calculateFinalAmount({
+            basePrice: Number(newRoom.new_base_price || 0),
+            numRooms: 1,
+            nights: totalNights,
+            billingTier: b.billing_tier,
+            discountPercent: b.discount_percent,
+            gstPercent,
+          });
+          newFinal = fullNewBase + priorLate + priorExtra;
+        }
+      }
+
+      const amtPaid = Number(b.amount_paid ?? 0);
+      const payStatus = newFinal <= 0 || amtPaid >= newFinal
+        ? 'paid'
+        : amtPaid > 0
+        ? 'partial'
+        : 'unpaid';
+
+      const { rows: updatedRows } = await client.query(
+        `UPDATE bookings
+         SET room_id = $1,
+             room_type_id = $2,
+             num_rooms = 1,
+             final_amount = $3,
+             payment_status = $4,
+             is_paid = ($4 = 'paid'),
+             updated_at = now()
+         WHERE id = $5
+         RETURNING *`,
+        [newRoomId, newRoom.room_type_id, newFinal, payStatus, id]
+      );
+
+      const affectedIds = [...new Set([...oldRoomIds, newRoomId])];
+      const updatedStatuses = [];
+      for (const rid of affectedIds) {
+        const st = await syncRoomStatus(client, rid);
+        updatedStatuses.push({ roomId: rid, status: st });
+      }
+
+      await client.query(
+        `INSERT INTO audit_log (actor_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, 'booking.room_changed', 'booking', $2, $3)`,
+        [
+          req.user.id,
+          id,
+          JSON.stringify({
+            oldRoomIds,
+            newRoomId,
+            newRoomNumber: newRoom.room_number,
+            oldRoomType: b.old_rt_name,
+            newRoomType: newRoom.new_rt_name,
+            mode,
+            newFinal,
+          }),
+        ]
+      );
+
+      await client.query('COMMIT');
+      for (const u of updatedStatuses) io.emit('room:status_changed', u);
+      io.emit('booking:updated', updatedRows[0]);
+      res.json({ booking: updatedRows[0], newRoomNumber: newRoom.room_number, newRoomType: newRoom.new_rt_name, newFinal });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }));
+
   // PUT /bookings/:id/billing — set/adjust billing tier & recompute final_amount.
   router.put('/:id/billing', requireAuth, requirePermission('can_set_billing_tier'), asyncHandler(async (req, res) => {
     const { id } = req.params;

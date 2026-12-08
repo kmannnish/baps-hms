@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { LogOut, X, DoorOpen, ClipboardList, LogIn as CheckInIcon, IndianRupee, Users, History, Eye, Printer, MessageCircle, Bell, CalendarDays, Plus, Trash2, Clock, Briefcase, CheckCircle2, Soup, Pencil } from 'lucide-react';
+import { LogOut, X, DoorOpen, ClipboardList, LogIn as CheckInIcon, IndianRupee, Users, History, Eye, Printer, MessageCircle, Bell, CalendarDays, Plus, Trash2, Clock, Briefcase, CheckCircle2, Soup, Pencil, ArrowLeftRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import FloorBoard from '../components/FloorBoard';
 import DashboardStatsStrip from '../components/DashboardStatsStrip';
@@ -756,6 +756,7 @@ export default function ReceptionPortal() {
       {selectedRoom && (
         <RoomActionModal
           room={selectedRoom}
+          floors={floors}
           t={t}
           onClose={() => setSelectedRoom(null)}
           onViewId={(id) => { setSelectedRoom(null); setViewingBookingId(id); }}
@@ -766,6 +767,7 @@ export default function ReceptionPortal() {
           onEditBilling={editBilling}
           onCheckoutCharges={applyCheckoutCharges}
           onExtendStay={extendStay}
+          onRoomChanged={() => { setSelectedRoom(null); loadBoard(); loadDashStats(); }}
           onIssueLuggage={issueToken}
           chargeRates={chargeRates}
           apiBaseUrl={apiBaseUrl}
@@ -992,7 +994,7 @@ function TabButton({ active, onClick, icon: Icon, children }) {
 // rooms get simple status-toggle actions; occupied rooms get the
 // guest's billing summary plus checkout + payment editing.
 // ---------------------------------------------------------------------------
-function RoomActionModal({ room, t = RECEPTION_STRINGS.en, onClose, onViewId, onQuickCheckin, onSetStatus, onCheckout, onRecordPayment, onEditBilling, onCheckoutCharges, onExtendStay, onIssueLuggage, chargeRates, apiBaseUrl, token }) {
+function RoomActionModal({ room, floors = [], t = RECEPTION_STRINGS.en, onClose, onViewId, onQuickCheckin, onSetStatus, onCheckout, onRecordPayment, onEditBilling, onCheckoutCharges, onExtendStay, onRoomChanged, onIssueLuggage, chargeRates, apiBaseUrl, token }) {
   const activeGuests = Array.isArray(room.activeGuests) && room.activeGuests.length > 0
     ? room.activeGuests
     : (room.bookingId ? [room] : []);
@@ -1024,6 +1026,47 @@ function RoomActionModal({ room, t = RECEPTION_STRINGS.en, onClose, onViewId, on
   const [luggageBags, setLuggageBags] = useState(1);
   const [issuingLuggage, setIssuingLuggage] = useState(false);
   const [luggageMsg, setLuggageMsg] = useState(null); // { ok, text, code }
+
+  // Change / Shift Room (same type, different type, or split stay)
+  const [showChangeRoom, setShowChangeRoom] = useState(false);
+  const [shiftRoomId, setShiftRoomId] = useState('');
+  const [shiftMode, setShiftMode] = useState('full'); // 'full' | 'from_today'
+  const [shifting, setShifting] = useState(false);
+  const [shiftMsg, setShiftMsg] = useState(null);
+
+  const shiftableRooms = [];
+  (floors || []).forEach((f) => {
+    (f.rooms || []).forEach((r) => {
+      if (r.id === room.id || r.status === 'maintenance') return;
+      const free = r.isShared
+        ? Math.max(0, (r.bedCount || 1) - (r.occupiedCount || 0))
+        : (r.status === 'ready' ? 1 : 0);
+      if (free > 0) shiftableRooms.push({ ...r, floorName: f.name, free });
+    });
+  });
+
+  const handleShiftRoom = async () => {
+    if (!shiftRoomId) return;
+    setShifting(true);
+    setShiftMsg(null);
+    try {
+      const res = await fetch(`${apiBaseUrl}/bookings/${currentGuest.bookingId}/change-room`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ newRoomId: shiftRoomId, mode: shiftMode }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setShiftMsg({ ok: false, text: body.message || body.error || 'Could not shift room.' });
+        return;
+      }
+      onRoomChanged?.();
+    } catch {
+      setShiftMsg({ ok: false, text: 'Network error — could not shift room.' });
+    } finally {
+      setShifting(false);
+    }
+  };
 
   // Checkout — the server refuses (409 UNPAID_BALANCE) when money is still owing
   // unless we pass force; checkoutConfirm holds the balance while we ask.
@@ -1598,6 +1641,77 @@ function RoomActionModal({ room, t = RECEPTION_STRINGS.en, onClose, onViewId, on
               <p className={`text-xs mt-2 ${extendMsg.ok ? 'text-[#4A6D5C]' : 'text-[#8C3B3B]'}`}>
                 {extendMsg.text}
               </p>
+            )}
+          </div>
+
+          {/* Change / Shift Room — move guest to another room (101->102, Non-AC->AC, or mid-stay split) */}
+          <div className="border border-[#2B1610]/10 p-3 mb-2">
+            <button
+              type="button"
+              onClick={() => setShowChangeRoom((p) => !p)}
+              className="w-full flex items-center justify-between text-xs font-medium text-[#2B1610]/70 uppercase tracking-wide"
+            >
+              <span className="flex items-center gap-1.5">
+                <ArrowLeftRight className="w-3.5 h-3.5 text-[#B8792F]" /> Change / Shift Room
+              </span>
+              <span className="text-[#B8792F]">{showChangeRoom ? 'Hide' : 'Select'}</span>
+            </button>
+            {showChangeRoom && (
+              <div className="mt-3 space-y-2.5">
+                <select
+                  value={shiftRoomId}
+                  onChange={(e) => setShiftRoomId(e.target.value)}
+                  className="w-full border border-[#2B1610]/20 bg-white px-2.5 py-2 text-sm"
+                >
+                  <option value="">-- Choose ready room --</option>
+                  {shiftableRooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Rm {r.roomNumber} ({r.roomType} · {r.floorName}{r.isShared ? ` · ${r.free} free` : ''})
+                    </option>
+                  ))}
+                </select>
+                {shiftRoomId && (() => {
+                  const target = shiftableRooms.find((r) => r.id === shiftRoomId);
+                  const diffType = target && String(target.roomTypeId) !== String(room.roomTypeId);
+                  if (!diffType) return null;
+                  return (
+                    <div className="space-y-1.5 bg-[#F8F4EC] p-2 border border-[#2B1610]/10 text-xs">
+                      <p className="font-medium text-[#2B1610]">Room type changed ({room.roomType} → {target.roomType}):</p>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="shift-mode"
+                          checked={shiftMode === 'full'}
+                          onChange={() => setShiftMode('full')}
+                          className="accent-[#B8792F]"
+                        />
+                        Whole stay at {target.roomType} rate
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="shift-mode"
+                          checked={shiftMode === 'from_today'}
+                          onChange={() => setShiftMode('from_today')}
+                          className="accent-[#B8792F]"
+                        />
+                        Switch from today (keep old {room.roomType} days)
+                      </label>
+                    </div>
+                  );
+                })()}
+                <button
+                  type="button"
+                  onClick={handleShiftRoom}
+                  disabled={!shiftRoomId || shifting}
+                  className="w-full min-h-[38px] bg-[#2B1610] text-[#F8F4EC] py-2 text-xs hover:bg-[#3d2118] disabled:opacity-50"
+                >
+                  {shifting ? 'Shifting…' : 'Confirm Room Shift'}
+                </button>
+                {shiftMsg && (
+                  <p className={`text-xs ${shiftMsg.ok ? 'text-[#4A6D5C]' : 'text-[#8C3B3B]'}`}>{shiftMsg.text}</p>
+                )}
+              </div>
             )}
           </div>
 
