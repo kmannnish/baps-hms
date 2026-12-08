@@ -710,6 +710,7 @@ export default function ReceptionPortal() {
                         }
                         onViewId={() => setViewingBookingId(b.id)}
                         confirmationLink={buildConfirmationLink(b)}
+                        onCheckin={() => setCheckinBooking(b)}
                         onEdit={() => setEditingBooking(b)}
                         onCancel={() => setCancelBooking(b)}
                       />
