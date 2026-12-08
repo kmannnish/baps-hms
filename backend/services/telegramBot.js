@@ -226,7 +226,7 @@ async function formatBhojanMessage() {
   if (data.guests?.length) {
     lines.push('', `<b>Room-wise Opt-in (${data.guests.length}):</b>`);
     data.guests.slice(0, 15).forEach((g) => {
-      const meals = [g.dineBreakfast ? 'B' : null, g.dineLunch ? 'L' : null, g.dineDinner ? 'D' : null].filter(Boolean).join('/') || '-';
+      const meals = [g.breakfast ? 'B' : null, g.lunch ? 'L' : null, g.dinner ? 'D' : null].filter(Boolean).join('/') || '-';
       lines.push(`• ${escHtml(g.rooms || '-')} (${g.total} pax) [${meals}]`);
     });
     if (data.guests.length > 15) lines.push(`<i>…and ${data.guests.length - 15} more</i>`);
@@ -307,7 +307,7 @@ async function handleSwamiText(chatId, text, io) {
       `SELECT b.booking_code, b.guest_name, b.checkin_date, b.checkout_date, b.num_rooms, b.billing_tier, rt.name AS room_type_name
        FROM bookings b
        LEFT JOIN room_types rt ON rt.id = b.room_type_id
-       WHERE b.status IN ('approved','modified') AND b.checkout_date >= CURRENT_DATE
+       WHERE b.status IN ('approved','modified') AND b.checkout_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
        ORDER BY b.checkin_date ASC
        LIMIT 15`
     );
@@ -361,7 +361,7 @@ async function handleSwamiText(chatId, text, io) {
       `SELECT b.guest_name, b.checkin_date, b.checkout_date, b.status, b.num_rooms, rt.name AS room_type_name
        FROM bookings b
        LEFT JOIN room_types rt ON rt.id = b.room_type_id
-       WHERE b.status IN ('pending','approved','modified') AND b.checkin_date >= CURRENT_DATE
+       WHERE b.status IN ('pending','approved','modified') AND b.checkin_date >= (NOW() AT TIME ZONE 'Asia/Kolkata')::date
        ORDER BY b.checkin_date ASC
        LIMIT 15`
     );
