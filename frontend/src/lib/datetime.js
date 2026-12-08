@@ -17,8 +17,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 function parseDateOnly(d) {
   if (d == null || d === '') return null;
   if (d instanceof Date) return Number.isNaN(d.getTime()) ? null : d;
-  const s = String(d);
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const s = String(d).trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|T00:00:00)/);
   if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const dt = new Date(s);
   return Number.isNaN(dt.getTime()) ? null : dt;

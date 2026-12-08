@@ -15,7 +15,11 @@
  *     Compose uses (no SSL needed for a local container).
  */
 
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
+
+// Return PostgreSQL DATE columns (OID 1082) as plain 'YYYY-MM-DD' strings
+// instead of local midnight Date objects, preventing UTC/IST 1-day shifts.
+types.setTypeParser(1082, (val) => val);
 
 const connectionString = process.env.DATABASE_URL;
 
